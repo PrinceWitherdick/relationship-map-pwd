@@ -77,6 +77,7 @@ import { chooseRelationshipMap } from "../relmap/relmap-make.js";
 import { DRAFT_CHIP_ID, RelmapPersonBar } from "../utils/relmap-person-bar.js";
 import { changedSavedFace, everyBoard, writeBoards } from "../relmap/relmap-faces.js";
 import { actsForDocument } from "../utils/primary-gm.js";
+import { touchesFlag } from "../utils/touches-flag.js";
 import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
@@ -1762,7 +1763,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 *
 	 * Filtered cheapest-first, because EVERY journal write in the world arrives here.
 	 *
-	 * ⚠ `changed.flags[MODULE_ID]` in BRACKETS, never a dotted path. The module id is hyphenated, so
+	 * Whether a write touched the map's flag is `touchesFlag` (utils/touches-flag.js), which reads
+	 * `changed.flags[MODULE_ID]` in BRACKETS, never as a dotted path: the module id is hyphenated, so
 	 * `changed.flags.relationship-map-pwd` parses as a subtraction and throws, inside a global hook,
 	 * which takes down every other listener registered on it.
 	 */
@@ -1783,11 +1785,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// repaint replaces the board's markup and nothing else. So this one takes the full
 			// render the rest of this handler goes out of its way to avoid.
 			if (changed?.ownership || changed?.permission) { this.render(); return; }
-			const bag = changed?.flags?.[MODULE_ID];
-			if (!bag) return;
-			// A deletion arrives as `-=key`, so the prefix is stripped before the comparison.
-			const touched = Object.keys(bag).some(key => key.replace(/^-=/, "") === RELMAP_FLAG);
-			if (touched) repaint();
+			if (touchesFlag(changed, RELMAP_FLAG)) repaint();
 		});
 
 		// ⚠ AND THE MAP CAN BE DELETED OUT FROM UNDER THIS WINDOW. Nothing else would notice: this
@@ -1876,9 +1874,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// that is the whole reason a board is its own document rather than another object
 			// inside one shared flag.
 			if (page.id !== this.mapPage?.id) return;
-			const bag = changed?.flags?.[MODULE_ID];
-			if (!bag) return;
-			if (Object.keys(bag).some(key => key.replace(/^-=/, "") === RELMAP_FLAG)) repaint();
+			if (touchesFlag(changed, RELMAP_FLAG)) repaint();
 		});
 
 		// A BOARD ARRIVING OR LEAVING IS A STRIP THAT HAS CHANGED, and one of the two is more than
