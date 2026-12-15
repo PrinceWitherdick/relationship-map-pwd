@@ -1103,7 +1103,16 @@ describe("the page strip", () => {
 			const button = html.match(
 				new RegExp(`<button[^>]*data-relmap-action="${action}"[^>]*>([\\s\\S]*?)</button>`),
 			)[1];
-			expect(button).toMatch(/^\s*<i class="fas [^"]+"><\/i>\s*$/);
+			expect(button).toMatch(/^\s*<i class="fas [^"]+" aria-hidden="true"><\/i>\s*$/);
+		}
+	});
+
+	// A decorative glyph is hidden from a screen reader, which reads its button's `aria-label`.
+	it("hides every icon from a screen reader", () => {
+		for (const file of ["templates/dialogs/relationship-map.hbs", "templates/dialogs/partials/relationship-map-board.hbs"]) {
+			const icons = fs.readFileSync(path.join(ROOT, file), "utf8").match(/<i class="fa[^>]*>/g) ?? [];
+			expect(icons.length, file).toBeGreaterThan(0);
+			for (const icon of icons) expect(icon, file).toMatch(/aria-hidden="true"/);
 		}
 	});
 
