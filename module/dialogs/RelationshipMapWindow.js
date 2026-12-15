@@ -76,7 +76,7 @@ import {
 import { chooseRelationshipMap } from "../relmap/relmap-make.js";
 import { DRAFT_CHIP_ID, RelmapPersonBar } from "../utils/relmap-person-bar.js";
 import { changedSavedFace, everyBoard, writeBoards } from "../relmap/relmap-faces.js";
-import { isPrimaryGM } from "../utils/primary-gm.js";
+import { actsForDocument } from "../utils/primary-gm.js";
 import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
@@ -2511,18 +2511,18 @@ export class RelationshipMapWindow extends RelmapDialog {
 	}
 
 	/**
-	 * One write per board that carries dead lines, by the primary GM only, never through the undo.
+	 * One write per board that carries dead lines, by ONE client only, never through the undo: the
+	 * primary GM, or with no GM connected one of the board's connected owners (`actsForDocument`).
 	 *
 	 * ALL SENT AT ONCE, since every board is its own document, through the same writer every other
 	 * write to many boards uses (relmap-faces.js `writeBoards`): one board refusing is warned about and
 	 * still leaves the rest tidied.
 	 */
 	async _pruneDead() {
-		if (!isPrimaryGM()) return;
 		const writes = [];
 		// Through `everyBoard`, so a version 1 map, whose board is the entry's own flag, is tidied too.
 		for (const page of everyBoard(this.entry ? [this.entry] : [])) {
-			if (!page.isOwner) continue;
+			if (!page.isOwner || !actsForDocument(page)) continue;
 			// ⚠ THE RAW FLAG, not `readGraph`, which has already hidden what is to be rubbed out.
 			const prune = pruneDeadPatch(page.getFlag(MODULE_ID, RELMAP_FLAG));
 			if (prune) writes.push([page, prune]);
