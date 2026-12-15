@@ -89,6 +89,21 @@ describe("following the open map windows", () => {
 		expect(store.openWindowsState.w1["JournalEntry.map1"].minimized).toBe(true);
 	});
 
+	// One window halfway through closing must not cost every other open map its place.
+	it("leaves out only the window that throws while it is read", async () => {
+		const { installWindowRestore } = await load();
+		installWindowRestore(() => null);
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const broken = mapWindow({ uuid: "JournalEntry.map2" });
+		Object.defineProperty(broken, "position", { get() { throw new Error("torn down"); } });
+		fire("renderRelationshipMapWindow", mapWindow());
+		fire("renderRelationshipMapWindow", broken);
+		vi.advanceTimersByTime(500);
+		expect(Object.keys(store.openWindowsState.w1)).toEqual(["JournalEntry.map1"]);
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
 	it("forgets a window once it is closed", async () => {
 		const { installWindowRestore } = await load();
 		installWindowRestore(() => null);

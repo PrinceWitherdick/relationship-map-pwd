@@ -62,10 +62,15 @@ export function snapshotWindow(app) {
 	return out;
 }
 
+// Each window is read on its own: one that throws (a window halfway through closing) is left out of
+// this save alone. Unguarded, it threw out of the whole collect, and every other open map lost its
+// place on the next reload.
 function collectState() {
 	const state = {};
 	for (const [uuid, app] of openApps) {
-		const snap = snapshotWindow(app);
+		let snap;
+		try { snap = snapshotWindow(app); }
+		catch (err) { console.warn(`Relationship Map | couldn't save the window ${uuid} for a reload`, err); continue; }
 		if (snap) state[uuid] = snap;
 	}
 	return state;
