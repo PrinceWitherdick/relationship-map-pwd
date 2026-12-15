@@ -123,6 +123,7 @@
     "unlinked": "That line has been deleted.",
     "editLink": "{label}. Click to change or delete this line. Drag it, or use the arrow keys, to move these words along the line.",
     "labelField": "What it says",
+    "labelHint": "Type what this line says",
     "inkField": "Colour",
     "dirField": "Which way it is read",
     "dashField": "The stroke",

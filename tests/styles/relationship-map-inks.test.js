@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readCss, declarations, stripComments } from "../fakes/css.js";
+import { readCss, readRepo, declarations, stripComments } from "../fakes/css.js";
 import { contrastRatio, parseColor, ratioText } from "../fakes/contrast.js";
 import { RELMAP_DASHES, RELMAP_DASH_DEFAULT, RELMAP_INKS } from "../../module/relmap/relmap-store.js";
 
@@ -343,29 +343,50 @@ describe("a colour nobody named", () => {
 	});
 });
 
-// ── The writing field that is not on the bar ────────────────────────────────
+// ── The writing field on the bar ────────────────────────────────────────────
 //
-// The tie bar has no text box on it: what a reader types is painted on the LINE (`_sayLine`). The
-// field is still a real `input` -- nothing else gives an IME, a caret, a selection, paste or a
-// screen reader anything to work with -- and it is hidden by CLIPPING, which is the only way of
-// hiding an element that leaves it able to hold the focus. `display: none`, `visibility: hidden`
-// or the `hidden` attribute would each take the focus away from it, and the field is focused the
-// moment a line is clicked: that is the whole of "click a line and start typing".
+// The box is what tells a reader that a clicked line takes typing. It used to be clipped to a
+// pixel, and with the words showing only on the line, nobody could tell. It grows with its words, up
+// to the window's width, so the start of a long caption is never scrolled out of sight.
 describe("the writing field on the tie bar", () => {
-	const FIELD = declarations(CSS, ".relmap-tiebar-words");
+	const FIELD = declarations(CSS, "textarea.relmap-tiebar-words");
 
-	it("is hidden by clipping rather than by anything that would kill the focus", () => {
-		expect(FIELD, ".relmap-tiebar-words").toBeTruthy();
-		expect(FIELD).toMatch(/clip-path:\s*inset\(/);
+	it("is seen, not clipped off the bar", () => {
+		expect(FIELD, "textarea.relmap-tiebar-words").toBeTruthy();
+		expect(FIELD).not.toMatch(/clip-path/);
+		expect(FIELD).not.toMatch(/position:\s*absolute/);
 		expect(FIELD).not.toMatch(/display:\s*none/);
 		expect(FIELD).not.toMatch(/visibility:\s*hidden/);
 	});
 
-	// Out of the bar's flex flow, so the presses do not sit a pixel further along than they look.
-	it("takes no room on the bar", () => {
-		expect(FIELD).toMatch(/position:\s*absolute/);
-		expect(FIELD).toMatch(/width:\s*1px/);
-		expect(FIELD).toMatch(/margin:\s*0/);
+	// A row of its own, sized by its words and held inside the bar (which is held inside the view).
+	it("grows to show the whole caption, up to the bar's width", () => {
+		expect(FIELD).toMatch(/flex:\s*1 1 100%/);
+		expect(FIELD).toMatch(/field-sizing:\s*content/);
+		expect(FIELD).toMatch(/max-width:\s*100%/);
+		expect(FIELD).toMatch(/resize:\s*none/);
+	});
+
+	// Signika's line box sits 0.9px above its capitals' middle, and a textarea cannot be trimmed, so
+	// the padding is a pixel heavier on top: measured 0.1px low at 1x, 1.25x and 1.5x (text-centring
+	// skill, on a clone of the box), where even padding was 0.9px high.
+	it("sits its words on the middle of the box", () => {
+		expect(FIELD).toMatch(/padding:\s*5px 6px 3px/);
+		expect(FIELD).toMatch(/border:\s*1px solid/);
+		expect(FIELD).toMatch(/font-size:\s*13px/);
+		expect(FIELD).toMatch(/line-height:\s*1\.3/);
+	});
+
+	// The field is focused the moment the bar opens, so a hint cleared on focus is never seen. Core
+	// clears none but the chat box's, and this stylesheet must not start: the hint is said outright,
+	// at full strength, in an ink that reads in both themes.
+	it("keeps its hint while it has the focus", () => {
+		const hint = declarations(CSS, "textarea.relmap-tiebar-words::placeholder");
+		expect(hint, "the hint rule").toBeTruthy();
+		expect(hint).toMatch(/color:\s*var\(--relmap-text-faint\)/);
+		expect(hint).toMatch(/opacity:\s*1/);
+		expect(readRepo("templates/dialogs/relationship-map.hbs")).toMatch(/<textarea class="relmap-tiebar-words"[^>]*placeholder="\{\{this\.labelHint\}\}"/);
+		expect(stripComments(CSS)).not.toMatch(/:focus::placeholder/);
 	});
 });
 

@@ -3012,31 +3012,71 @@ button.relmap-subtitle:focus-visible {
 .relmap-groupbar[hidden],
 .relmap-personbar[hidden] { display: none; }
 
-/* THE WRITING FIELD, CLIPPED OFF THE BAR.
+/* THE WRITING FIELD, a row of its own across the top of the bar.
 
-   ⚠ IT IS STILL A REAL FIELD AND MUST STAY ONE. What a reader is typing is painted on the LINE now
-   (`_sayLine`), and the box that used to stand here showed the sentence somewhere other than the
-   thing it belonged to. But an `input` is what gives an IME, a caret, a selection, paste, the
-   platform's own text keys, and a screen reader something to announce and to be typed into -- none
-   of which a keystroke handler on a div can be made to have. So it is kept, and hidden.
+   ⚠ IT HAS TO BE SEEN. With the field clipped off the bar, nothing told a reader that a clicked line
+   takes typing: the line was the only place the words showed, and a line with nothing on it shows
+   nothing. The words still go onto the line as they are typed (`_sayLine`); this is the box that
+   says "you can write here".
 
-   ⚠ HIDDEN AND NOT `display: none` / `visibility: hidden` / `hidden`, ANY OF WHICH WOULD KILL IT.
-   None of those can hold the focus, and this field is focused the moment a line is clicked; that
-   is the whole of "click a line and start typing". This is the clip-to-a-pixel arrangement, which
-   is the only one that leaves an element focusable and typable while painting nothing.
+   ⚠ IT GROWS TO SHOW THE WHOLE CAPTION, as wide as the bar may get (the viewport, less the bar's
+   `max-width` margin) and then onto more lines. `flex-basis: 100%` puts it on its own row and
+   makes it at least as wide as the presses under it; `field-sizing: content` makes its width the
+   text's, which widens the bar. Firefox has no `field-sizing`: there it keeps the presses' width
+   and `RelmapTieBar#_fitWords` grows its height. The bar re-places itself as it grows, because its
+   box was measured when it opened (`RelmapBoardBar#place`).
 
-   `position: absolute` so the pixel it does occupy is out of the bar's flex flow, and no margin
-   pushing the presses along by a hair. */
-.relmap-tiebar-words {
-	position: absolute;
-	width: 1px;
-	height: 1px;
+   `max-height` in `vh` because the bar's own height is set by its contents and cannot bound them;
+   a caption is capped at RELMAP_LABEL_MAX characters, so this is a backstop, not a layout.
+
+   Inked and bordered here rather than left to core, which dresses a textarea for a light sheet: on
+   the bar's dark panel its words all but vanished (as `textarea.relmap-personbar-field` found). In
+   pixels, for the reason the presses below are. */
+textarea.relmap-tiebar-words {
+	box-sizing: border-box;
+	flex: 1 1 100%;
+	width: auto;
+	min-width: 0;
+	max-width: 100%;
+	height: auto;
+	min-height: 26px;
+	max-height: 60vh;
 	margin: 0;
-	padding: 0;
-	border: 0;
-	overflow: hidden;
-	clip-path: inset(50%);
-	white-space: nowrap;
+	/* ⚠ A PIXEL MORE ABOVE THAN BELOW, ON PURPOSE. Signika's line box does not centre on its capitals,
+	   and a textarea's words cannot be trimmed to them as a chip's are, so with even padding the hint
+	   and the typed words sat 0.9px high in the box (measured at 1x, 1.25x and 1.5x, light and dark).
+	   5/3 puts them 0.1px low. The box is the same height either way. */
+	padding: 5px 6px 3px;
+	border: 1px solid var(--relmap-rule-strong);
+	border-radius: var(--relmap-radius);
+	background: var(--relmap-field-bg);
+	color: var(--relmap-text-body);
+	font-family: inherit;
+	font-size: 13px;
+	line-height: 1.3;
+	overflow-y: auto;
+	resize: none;
+	field-sizing: content;
+}
+
+textarea.relmap-tiebar-words:focus-visible {
+	outline: 2px solid var(--relmap-accent);
+	outline-offset: 1px;
+}
+
+/* The presses' row starts under the box, at the bar's edge, where a rule separates it from nothing. */
+.relmap-tiebar-words + .relmap-tiebar-group {
+	padding-left: 0;
+	border-left: 0;
+}
+
+/* ⚠ THE HINT STAYS WHILE THE FIELD IS FOCUSED, and is said in both themes. This field is focused the
+   moment the bar opens, so a hint that went on focus would never be seen, and it is the hint that
+   tells a reader what clicking the line did. */
+textarea.relmap-tiebar-words::placeholder {
+	color: var(--relmap-text-faint);
+	font-style: italic;
+	opacity: 1;
 }
 
 /* Each group of one-of-N presses reads as one control, with a hairline between it and the next.

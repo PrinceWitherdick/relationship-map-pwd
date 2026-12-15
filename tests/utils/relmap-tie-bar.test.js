@@ -1121,6 +1121,53 @@ describe("what is typed into the caption", () => {
 		expect(handlers.onField).toHaveBeenCalledWith("e1", { label: "wed in secret" });
 	});
 
+	// The box is a textarea so it can wrap. A caption is still one line, and a break pasted into it
+	// would be drawn as nothing on the line while sitting in the document.
+	it("turns a pasted line break into a space", () => {
+		const { bar, handlers } = make(dom);
+		bar.open("e1");
+		dom.words.value = "wed\r\nin\nsecret";
+		dom.words.emit("input", dom.words);
+		vi.advanceTimersByTime(TIE_WRITE_DELAY_MS);
+		expect(handlers.onField).toHaveBeenCalledExactlyOnceWith("e1", { label: "wed in secret" });
+	});
+
+	// REVIEW 2026-12-14: mended by setting `value`, a pasted break wiped the field's undo history,
+	// so Ctrl+Z after a mistaken paste undid nothing. Put in through `insertText`, it stays undoable.
+	it("pastes a line break in as a space, as an edit the browser can undo", () => {
+		const { bar } = make(dom);
+		bar.open("e1");
+		dom.words.ownerDocument = { execCommand: vi.fn(() => true) };
+		const ev = dom.words.emit("paste", dom.words, { clipboardData: { getData: () => "wed\r\nin secret" } });
+		expect(ev.defaultPrevented).toBe(true);
+		expect(dom.words.ownerDocument.execCommand).toHaveBeenCalledWith("insertText", false, "wed in secret");
+	});
+
+	it("leaves a paste with no line break to the browser", () => {
+		const { bar } = make(dom);
+		bar.open("e1");
+		dom.words.ownerDocument = { execCommand: vi.fn(() => true) };
+		const ev = dom.words.emit("paste", dom.words, { clipboardData: { getData: () => "wed in secret" } });
+		expect(ev.defaultPrevented).toBe(false);
+		expect(dom.words.ownerDocument.execCommand).not.toHaveBeenCalled();
+	});
+
+	// ⚠ THE BAR'S BOX IS MEASURED ONCE PER OPENING, so a box that grew under it would be placed by its
+	// old size. And only a CHANGE re-places it: re-seating per letter could flip it across the line.
+	it("re-places the bar when the words make it grow, and only then", () => {
+		const { bar } = make(dom);
+		dom.bar.rect = { left: 0, top: 0, width: 200, height: 38 };
+		bar.open("e1");
+		const place = vi.spyOn(bar, "place");
+		dom.words.value = "w";
+		dom.words.emit("input", dom.words);
+		expect(place).not.toHaveBeenCalled();
+		dom.bar.rect = { left: 0, top: 0, width: 320, height: 60 };
+		dom.words.value = "wed in secret, and never told a soul";
+		dom.words.emit("input", dom.words);
+		expect(place).toHaveBeenCalledOnce();
+	});
+
 	// The way out of a sentence somebody has thought better of. One that saved would leave none.
 	it("puts back what the line said when Escape is pressed", () => {
 		const { bar, handlers } = make(dom);
@@ -1704,6 +1751,116 @@ describe("where the bar floats", () => {
 		expect(dom.bar.style.left).toBe("300px");
 		// 40% of 600 is 240, less the bar's own 30 and the 14px gap.
 		expect(dom.bar.style.top).toBe("196px");
+	});
+
+	// ⚠ THE BAR STAYS PUT WHILE IT IS OPEN. Every saved keystroke repaints the board, and the
+	// repaint seats a caption that grew or shrank somewhere else along its line; a bar that followed
+	// it jumped about under the reader's hands as they typed.
+	it("stays put when a repaint moves only the caption along its line", () => {
+		const curve = along({ left: 20, top: 40 }, { left: 80, top: 40 });
+		const tieAt = vi.fn(() => ({ ...structuredClone(TIE), curve }));
+		const { bar } = make(dom, { tieAt });
+		bar.open("e1");
+		tieAt.mockReturnValue({ ...structuredClone(TIE), curve, at: { left: 62, top: 40 } });
+		bar.refresh();
+		expect(dom.bar.style.left).toBe("300px");
+		expect(dom.bar.style.top).toBe("196px");
+	});
+
+	// A face dragged re-bows the line itself, and a bar left where it was would be over somebody
+	// else's line, or across its own.
+	it("follows the line when the stroke itself moves", () => {
+		const tieAt = vi.fn(() => ({
+			...structuredClone(TIE), curve: along({ left: 20, top: 40 }, { left: 80, top: 40 }),
+		}));
+		const { bar } = make(dom, { tieAt });
+		bar.open("e1");
+		tieAt.mockReturnValue({
+			...structuredClone(TIE),
+			curve: along({ left: 40, top: 40 }, { left: 80, top: 40 }),
+			at: { left: 55, top: 40 },
+		});
+		bar.refresh();
+		// 55% of 1000, less half the bar's 400.
+		expect(dom.bar.style.left).toBe("350px");
+	});
+
+	// A bar re-centred as its writing box widened slid half a letter per keystroke.
+	it("grows to the right and away from the line instead of re-centring", () => {
+		const { bar } = make(dom);
+		bar.open("e1");
+		dom.bar.rect = { left: 0, top: 0, width: 480, height: 50 };
+		dom.words.value = "wed in secret, and never told a soul";
+		dom.words.emit("input", dom.words);
+		expect(dom.bar.style.left).toBe("300px");
+		// Its foot stays 14px above the line at 240: 240 - 14 - 50.
+		expect(dom.bar.style.top).toBe("176px");
+	});
+
+	// Pinned for one opening only: the next time, it is seated afresh for the box it has then.
+	it("is seated afresh when it is opened again", () => {
+		const { bar } = make(dom);
+		bar.open("e1");
+		bar.close();
+		dom.bar.rect = { left: 0, top: 0, width: 200, height: 30 };
+		bar.open("e1");
+		expect(dom.bar.style.left).toBe("400px");
+	});
+
+	// REVIEW 2026-12-14: pinned above, a line panned up near the view's top carried the bar (and the
+	// focused writing box) off the top, where the view clips it. The pin lets go and it drops under.
+	it("lets go of its pin when a pan leaves no room on its side of the line", () => {
+		const offset = { x: 0, y: 0 };
+		const { bar } = make(dom, { surface: () => ({ painted: () => ({ width: 1000, height: 600 }), offset }) });
+		bar.open("e1");
+		expect(dom.bar.style.top).toBe("196px");
+		// The line's middle is now 20px from the top: 240 - 220.
+		offset.y = -220;
+		bar.place();
+		// Under it: 20 + the 14px gap.
+		expect(dom.bar.style.top).toBe("34px");
+	});
+
+	// REVIEW 2026-12-14: a caption another reader slid along the line writes its seat, and the bar
+	// stayed over the spot the words had left.
+	it("follows a caption somebody else slid along the line, on its pin", () => {
+		const curve = along({ left: 20, top: 40 }, { left: 80, top: 40 });
+		const tieAt = vi.fn(() => ({ ...structuredClone(TIE), curve }));
+		const { bar } = make(dom, { tieAt });
+		bar.open("e1");
+		const slid = structuredClone(TIE);
+		slid.edge.seat = 0.7;
+		tieAt.mockReturnValue({ ...slid, curve, at: { left: 35, top: 40 } });
+		bar.refresh();
+		// 35% of 1000, less the pinned 200 to the bar's left.
+		expect(dom.bar.style.left).toBe("150px");
+		expect(dom.bar.style.top).toBe("196px");
+	});
+
+	// With no curve handed over, the point is the stroke's middle: nothing re-seats it but the stroke.
+	it("follows a line with no curve wherever a repaint puts its point", () => {
+		const tieAt = vi.fn(() => structuredClone(TIE));
+		const { bar } = make(dom, { tieAt });
+		bar.open("e1");
+		tieAt.mockReturnValue({ ...structuredClone(TIE), at: { left: 40, top: 40 } });
+		bar.refresh();
+		expect(dom.bar.style.left).toBe("200px");
+	});
+
+	// REVIEW 2026-12-14: an absolutely placed bar gets at most the room right of its `left`, so one
+	// measured where it stood near the right edge came back squeezed, and was seated by that width.
+	it("is measured at the view's left edge, not squeezed by where it stands", () => {
+		dom.bar.getBoundingClientRect = () => ({
+			left: 0, top: 0, height: 30, width: dom.bar.style.left === "0px" ? 400 : 100,
+		});
+		dom.bar.style.left = "700px";
+		const { bar } = make(dom);
+		bar.open("e1");
+		expect(dom.bar.style.left).toBe("300px");
+		// And put back where it was when the size did not change.
+		dom.words.value = "w";
+		dom.words.emit("input", dom.words);
+		expect(dom.bar.style.left).toBe("300px");
 	});
 
 	it("follows the board when it is panned", () => {

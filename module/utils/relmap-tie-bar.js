@@ -189,6 +189,39 @@ const TIE_LINE_SAMPLES = 32;
 const TIE_POP_GAP_PX = 6;
 
 /**
+ * Whether the browser sizes the writing box to its text by itself (`field-sizing: content`, which the
+ * stylesheet asks for). Asked rather than assumed: Firefox has no `field-sizing`, and there
+ * `_fitWords` grows the box's height instead.
+ */
+let fieldSizesItself;
+const FIELD_SIZES_ITSELF = () => (fieldSizesItself ??= globalThis.CSS?.supports?.("field-sizing", "content") ?? false);
+
+/**
+ * Fit a textarea's height to its words, by hand, where the browser will not (see FIELD_SIZES_ITSELF).
+ *
+ * ⚠ NOT A BARE scrollHeight. The height is released first, or the box could only ever grow; and a
+ * scrollHeight covers the words and the padding but not the border, while the height set is a
+ * border-box one (core sets border-box globally), so a bare one clips the last line by the border.
+ * The stylesheet's `max-height` is kept to: past it the box scrolls, as its `overflow-y` says.
+ */
+function fitFieldHeight(field) {
+	if (!field?.style) return;
+	field.style.height = "auto";
+	const chrome = (field.offsetHeight ?? 0) - (field.clientHeight ?? 0);
+	const max = Number.parseFloat(field.ownerDocument?.defaultView?.getComputedStyle?.(field)?.maxHeight);
+	const wanted = Math.ceil((field.scrollHeight ?? 0) + Math.max(0, chrome));
+	field.style.height = `${Number.isFinite(max) && max > 0 ? Math.min(wanted, max) : wanted}px`;
+}
+
+/** Whether two strokes cut by `tieLine` run through the same points. */
+function sameLine(a, b) {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
+}
+
+/**
  * The drawn line as a flat run of `left, top` percentages: `[l0, t0, l1, t1, ...]`.
  *
  * FLAT AND TYPED because the only thing that reads it is `place`, which runs on every painted
@@ -402,6 +435,28 @@ export class RelmapTieBar extends RelmapBoardBar {
 		 */
 		this._under = false;
 		/**
+		 * Where the bar sits against its point, settled by the first seat after it opens and kept
+		 * until it closes: `dx` from the point to the bar's left, `dy` from the point to the bar's
+		 * edge nearest the line, and which side that is. Null until it has been seated.
+		 *
+		 * ⚠ THE BAR STAYS PUT WHILE IT IS OPEN. Each saved caption repaints the board, and the
+		 * repaint seats the caption afresh as it grows or shrinks; a bar re-seated after it would
+		 * jump about under the reader's hands as they typed. So would a bar re-centred as the writing
+		 * box widened. Pinned, it follows a pan, a zoom and a slid caption, and grows to the right
+		 * and away from the line. It is seated again only when the stroke itself moves (`refresh`)
+		 * and on the next opening -- and dropped whenever the pinned seat stops working: a pan or zoom
+		 * that leaves it no room on its side of the line, or lays the stroke across it. See `_seat`.
+		 */
+		this._pin = null;
+		/**
+		 * The caption's STORED seat along its line (`edge.seat`) when the bar last read the tie.
+		 *
+		 * How `refresh` tells a caption somebody slid (the seat changed: follow it) from one that only
+		 * re-seated itself because its words grew or shrank (the seat is the same: stay put). The
+		 * drawn anchor moves in both cases, so it cannot tell them apart.
+		 */
+		this._seatSaid = null;
+		/**
 		 * A colour the reader has chosen that the document does not have yet.
 		 *
 		 * Held rather than written straight through for the reason TIE_INK_DELAY_MS gives, and it is
@@ -497,13 +552,19 @@ export class RelmapTieBar extends RelmapBoardBar {
 		if (this.words) {
 			// EVERY keystroke arms the timer; nothing writes until it runs out. See TIE_WRITE_DELAY_MS.
 			//
-			// ⚠ AND EVERY KEYSTROKE IS PAINTED AT ONCE, which is a different thing from the write and
-			// has to stay one. The field is clipped off the bar, so the LINE is where the reader sees
-			// what they are typing -- and if that waited on TIE_WRITE_DELAY_MS the board would lag
-			// half a second behind their hands and everybody else at the table would be repainted
-			// per keystroke. `_say` touches one caption in this reader's own window and writes
-			// nothing.
-			this._on(this.words, "input", () => { this._defer("words"); this._say(); });
+			// ⚠ AND EVERY KEYSTROKE IS PAINTED ON THE LINE AT ONCE, which is a different thing from
+			// the write and has to stay one. If that waited on TIE_WRITE_DELAY_MS the board would lag
+			// half a second behind the reader's hands, and writing per keystroke would repaint
+			// everybody else at the table per keystroke. `_say` touches one caption in this reader's
+			// own window and writes nothing.
+			this._on(this.words, "input", () => {
+				this._oneLine();
+				this._defer("words");
+				this._say();
+			});
+			// A pasted line break is made a space BEFORE it lands, so Ctrl+Z can still take the paste
+			// back. See `_pasteOneLine`; `_oneLine` above is the backstop for a drop.
+			this._on(this.words, "paste", event => this._pasteOneLine(event));
 			// A field that loses the focus has finished being typed into, whatever the timer thinks.
 			this._on(this.words, "blur", () => this.flush());
 		}
@@ -586,11 +647,10 @@ export class RelmapTieBar extends RelmapBoardBar {
 	/**
 	 * A letter typed while the focus is on one of the presses, handed back to the writing field.
 	 *
-	 * ⚠ WHY THIS EXISTS AT ALL. The field is clipped off the bar, so there is nothing on screen to
-	 * tell a reader where their typing is going -- and a click on any press moves the focus onto
-	 * that press. Without this, choosing a colour and then carrying on with the sentence would type
-	 * into a button: nothing on the line, nothing in the box they cannot see, no clue why. The bar's
-	 * promise is that typing writes on the line, and it has to hold from wherever they are standing.
+	 * ⚠ WHY THIS EXISTS AT ALL. A click on any press moves the focus onto that press. Without this,
+	 * choosing a colour and then carrying on with the sentence would type into a button: nothing on
+	 * the line, nothing in the box. The bar's promise is that typing writes on the line, and it has
+	 * to hold from wherever they are standing.
 	 *
 	 * ⚠ NEVER SPACE, and that is the one deliberate hole in the promise. These are `role="radio"`
 	 * buttons and Space is how a keyboard reader presses one; a space that ran off to the caption
@@ -710,10 +770,14 @@ export class RelmapTieBar extends RelmapBoardBar {
 		this._returnTo = returnTo ?? null;
 		this._at = tie.at ?? null;
 		this._line = tieLine(tie.curve);
+		this._seatSaid = tie.edge?.seat ?? null;
 		this._box = null;
+		this._pin = null;
 		this._fill(tie);
 		this.el.hidden = false;
 		this._onPicked(id);
+		// The box fitted to the words just filled in, and the bar measured with it, before it is placed.
+		this._fitWords();
 		this.place();
 		// After `place`, so the browser does not scroll the field into view at its old position.
 		this._focusWords();
@@ -722,6 +786,7 @@ export class RelmapTieBar extends RelmapBoardBar {
 
 	/** Letting go (the base's `close`, after its flush): the open panel goes, and so does the line. */
 	_letGo() {
+		this._pin = null;
 		this._closePop();
 		this._line = null;
 	}
@@ -1428,6 +1493,14 @@ export class RelmapTieBar extends RelmapBoardBar {
 	 * @returns {{left: number, top: number}}
 	 */
 	_seat({ x, y, w, h, room, offset, painted }) {
+		// ⚠ THE PIN HOLDS ONLY WHILE ITS SEAT STILL WORKS. A pan, a zoom or a slide can carry the
+		// pinned seat off the top or foot of the view (the pinned side has no room left), or swing
+		// a bent stroke across it; then it is let go and the bar seated afresh, as it was on opening.
+		if (this._pin) {
+			const pinned = this._pinnedSeat({ x, y, w, h, room });
+			if (this._pinFits(pinned, h, room) && this._clearsLine(pinned, w, h, offset, painted)) return pinned;
+			this._pin = null;
+		}
 		// ⚠ CLEAR OF THE LINE AND NEVER ACROSS IT -- which takes EIGHT seats and not two, because
 		// the middle of a line says nothing about where the rest of it goes. Above and underneath
 		// answer a level line and no other: a near-vertical link runs straight up through a bar
@@ -1442,7 +1515,48 @@ export class RelmapTieBar extends RelmapBoardBar {
 		// the answer there is the seat the reader expects rather than none at all: a bar that
 		// refused to appear would be a line that cannot be edited.
 		this._under = seat.top + h / 2 > y;
+		// Pinned only against a measured view: a seat clamped into a view of no size is the top-left
+		// corner, and pinning that would keep the bar there.
+		if (room.width && room.height) {
+			this._pin = {
+				dx: seat.left - x,
+				dy: this._under ? seat.top - y : seat.top + h - y,
+			};
+		}
 		return seat;
+	}
+
+	/**
+	 * The seat `_pin` keeps: the same offset from the point, the edge nearest the line held where it
+	 * was, so a bar that grows taller grows away from the line and a wider one grows to the right.
+	 * Held inside the view as `_seats` holds its seats, which is the one way it still moves: a bar
+	 * grown into the view's right edge is pushed back off it. Vertically only on the bound that
+	 * pushes it AWAY from the line, as there: the other would drag it across the stroke. Which side
+	 * of the line it keeps is `_under`, set with the pin and left alone while the pin holds.
+	 *
+	 * @returns {{left: number, top: number}}
+	 */
+	_pinnedSeat({ x, y, w, h, room }) {
+		const pin = this._pin;
+		const maxLeft = Math.max(TIE_BAR_EDGE_PX, (room.width || 0) - w - TIE_BAR_EDGE_PX);
+		const maxTop = Math.max(TIE_BAR_EDGE_PX, (room.height || 0) - h - TIE_BAR_EDGE_PX);
+		return {
+			left: Math.max(TIE_BAR_EDGE_PX, Math.min(x + pin.dx, maxLeft)),
+			top: this._under ? Math.max(y + pin.dy, TIE_BAR_EDGE_PX) : Math.min(y + pin.dy - h, maxTop),
+		};
+	}
+
+	/**
+	 * Whether a pinned seat still fits the view on the side of the line it keeps: a bar above the
+	 * line clear of the view's top, a bar under it clear of the view's foot. Those are the edges
+	 * `_pinnedSeat` does NOT clamp to, since clamping there would drag the bar across its line; a
+	 * seat past one is hanging out of the view, writing box and all. True for a view not measured
+	 * yet, which has no edges to be past.
+	 */
+	_pinFits({ top }, h, room) {
+		const high = room.height || 0;
+		if (!high) return true;
+		return this._under ? top + h <= high - TIE_BAR_EDGE_PX : top >= TIE_BAR_EDGE_PX;
 	}
 
 	/**
@@ -1549,13 +1663,28 @@ export class RelmapTieBar extends RelmapBoardBar {
 		if (!this.isOpen) return;
 		const tie = this._tieAt(this.id);
 		if (!tie) { this.close(); return; }
-		// Where it is drawn NOW, which a repaint can have moved: somebody else dragged one of the
-		// two faces, or this reader switched to a view that seats them itself.
-		this._at = tie.at ?? this._at;
-		// AND THE WHOLE STROKE WITH IT. A drag on either face re-bows this line, so the run the bar
-		// dodges has to be re-cut from the repaint that moved it -- a bar keeping off where the line
-		// used to be is a bar sitting on where it is now.
-		this._line = tieLine(tie.curve) ?? this._line;
+		// ⚠ FOLLOWED ONLY WHEN THE STROKE ITSELF MOVED: somebody dragged one of the two faces, or
+		// this reader switched to a view that seats them itself. Then the line is re-cut, so the bar
+		// keeps off where it runs now, and the bar is seated afresh. A repaint that left the stroke
+		// where it was can still have moved the CAPTION along it -- every saved keystroke re-seats a
+		// caption that grew or shrank -- and a bar that followed that would jump as the reader
+		// typed. See `_pin`.
+		//
+		// ⚠ BUT A CAPTION SOMEBODY SLID IS FOLLOWED, which is told apart from one that re-seated
+		// itself by its STORED seat (`_seatSaid`): sliding writes `edge.seat`, growing does not. The
+		// bar moves with it on its pin, as it does for this reader's own slide (`slideTo`). And a
+		// line with no curve handed over has no caption seat to re-seat: its point is the stroke's
+		// middle, which moves only when the stroke does, so it is always followed.
+		const line = tieLine(tie.curve) ?? this._line;
+		const seat = tie.edge?.seat ?? null;
+		if (!sameLine(line, this._line)) {
+			this._at = tie.at ?? this._at;
+			this._line = line;
+			this._pin = null;
+		} else if (!line || seat !== this._seatSaid) {
+			this._at = tie.at ?? this._at;
+		}
+		this._seatSaid = seat;
 		this._box = null;
 		this._paintTie(tie);
 		this._onPicked(this.id);
@@ -1567,6 +1696,9 @@ export class RelmapTieBar extends RelmapBoardBar {
 		// somebody else has just changed, which is the same promise the note above makes about not
 		// refilling the field.
 		if (this.words && this.words.value !== this._saved) this._say();
+		// Measured here and not left to `place`, which would read the bar's width where it stands and
+		// so get one squeezed by the view's right edge. See `_measureBox`.
+		this._box ??= this._measureBox();
 		this.place();
 		// ⚠ AND THE PALETTE IS RE-AIMED, NOT SHUT. Somebody else at the table moving a portrait can
 		// carry this bar half a board, and the palette hanging off it was measured against where it
@@ -1580,9 +1712,10 @@ export class RelmapTieBar extends RelmapBoardBar {
 	/**
 	 * Show the LINE what is in the field, writing nothing.
 	 *
-	 * This is where the text box went. A caption is words drawn along a stroke, and the reader is
-	 * looking at the stroke -- so a keystroke belongs on it at once, while the write it will
-	 * eventually cause waits out TIE_WRITE_DELAY_MS with everybody else's board.
+	 * A caption is words drawn along a stroke, and the reader is looking at the stroke -- so a
+	 * keystroke belongs on it at once, while the write it will eventually cause waits out
+	 * TIE_WRITE_DELAY_MS with everybody else's board. The box on the bar is fitted to the new words
+	 * here too, since every change to them comes through this.
 	 *
 	 * ⚠ IT IS NOT A WRITE AND MUST NEVER BECOME ONE. Nothing here reaches the document, nothing is
 	 * broadcast, and nothing is recorded on the undo stack: this is one caption repainted in this
@@ -1591,7 +1724,95 @@ export class RelmapTieBar extends RelmapBoardBar {
 	 */
 	_say() {
 		if (!this.id) return;
+		// Measured BEFORE the caption is repainted: read after those SVG writes, the box's rect would
+		// force a layout of the board on every keystroke.
+		this._fitWords();
 		this._onSaying(this.id, this.words?.value ?? "");
+	}
+
+	/**
+	 * A caption is one line: a line break pasted into the box becomes a space.
+	 *
+	 * The box is a textarea only so it can WRAP (see the template). Enter never reaches it, but a
+	 * paste does, and a break stored in a caption would be drawn as nothing on the line while still
+	 * being in the document. The caret stays where it was.
+	 */
+	_oneLine() {
+		const field = this.words;
+		const said = field?.value ?? "";
+		if (!/[\r\n]/.test(said)) return;
+		const caret = field.selectionEnd ?? said.length;
+		const before = said.slice(0, caret).replace(/\r\n?|\n/g, " ");
+		field.value = said.replace(/\r\n?|\n/g, " ");
+		field.setSelectionRange?.(before.length, before.length);
+	}
+
+	/**
+	 * Grow the box to show every word, and move the bar if that changed its size.
+	 *
+	 * ⚠ THE BAR'S BOX IS MEASURED ONCE PER OPENING (`place` may not measure: it runs on every frame
+	 * of a pan), so a box that grew under it would be placed by its old size -- hanging off the
+	 * window's edge, or over the very line it is writing on. So the box is re-measured here, and the
+	 * bar re-placed when the size changed -- on its pinned seat (`_pin`), so it grows to the right
+	 * and away from the line rather than being re-centred a little with every letter.
+	 *
+	 * Where the browser has `field-sizing` (Chromium, which is Foundry's own app), the stylesheet
+	 * sizes the box. Elsewhere only its height follows the text, from here.
+	 */
+	_fitWords() {
+		const field = this.words;
+		if (!field || !this.isOpen || !this.el) return;
+		if (!FIELD_SIZES_ITSELF()) fitFieldHeight(field);
+		const was = this._box;
+		const now = this._measureBox();
+		if (!now || (was && was.width === now.width && was.height === now.height)) return;
+		this._box = now;
+		this.place();
+		this._placePop();
+	}
+
+	/**
+	 * The bar's box at the size its contents ask for, wherever it is standing.
+	 *
+	 * ⚠ MEASURED AT THE VIEW'S LEFT EDGE AND PUT BACK. The bar is absolutely placed with no width of
+	 * its own, so the browser gives it at most the room between its `left` and the view's right
+	 * edge. Measured where it stands near that edge, a growing writing box would wrap to fit instead
+	 * of widening the bar, and every seat worked out from that width would squeeze it a little
+	 * further left -- one edge-width per keystroke. Opened on a new line, it would be measured at the
+	 * OLD line's `left`. At `left: 0` it has the whole view, which is the width `_seat` places by.
+	 * The left is written back before anything paints, so nothing is seen of the move.
+	 */
+	_measureBox() {
+		const style = this.el?.style;
+		if (!style) return this.el?.getBoundingClientRect?.() ?? null;
+		const left = style.left;
+		style.left = "0px";
+		const box = this.el.getBoundingClientRect?.() ?? null;
+		style.left = left;
+		return box;
+	}
+
+	/**
+	 * A paste carrying line breaks, put in with them made spaces -- as an edit the browser keeps on
+	 * its undo history, which a `value` set by script is not. Without this the input handler's
+	 * `_oneLine` would mend the text by setting `value`, and that wipes the field's history: Ctrl+Z
+	 * after a mistaken paste over a caption would undo nothing.
+	 *
+	 * `insertText` fires the field's own `input`, so the paste is painted and deferred like any
+	 * keystroke. Where the browser will not run it, the paste is left alone and `_oneLine` mends it.
+	 */
+	_pasteOneLine(event) {
+		const said = event?.clipboardData?.getData?.("text") ?? "";
+		if (!/[\r\n]/.test(said)) return;
+		const doc = this.words?.ownerDocument ?? globalThis.document;
+		if (typeof doc?.execCommand !== "function") return;
+		event.preventDefault?.();
+		if (!doc.execCommand("insertText", false, said.replace(/\r\n?|\n/g, " "))) {
+			// Refused after the default was stopped: put the paste in by hand, so it is not lost.
+			const field = this.words;
+			field.setRangeText?.(said.replace(/\r\n?|\n/g, " "), field.selectionStart, field.selectionEnd, "end");
+			field.dispatchEvent?.(new Event("input", { bubbles: true }));
+		}
 	}
 
 	// Holding back and letting go of TIE_DEFERRED's three ("words", "ink", "size") is the base's
