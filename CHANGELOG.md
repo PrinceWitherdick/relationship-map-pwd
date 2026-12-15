@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1
+
+- Clicking a line opens its bar with a box at the top to type in, showing *Type what this line says*, so it is clear the line can be written on. The words still appear on the line as you type. The box grows with a long caption, up to the width of the window, and a line break pasted into it becomes a space.
+- A line's bar stays where it opened while you type, growing to the right and away from the line, instead of shifting a little with each letter. It moves with the line when someone drags one of its two people, follows the words when someone slides them along the line, and drops to the other side of the line when you pan the line too close to the edge of the window.
+- With no GM connected, when several players who own a map open it at once, only one of them tidies away its broken lines, instead of each of them sending the same change.
+- The Names dial's tooltip says that chips keep their size, as they have since 1.3.0.
+- Screen readers skip the map's icons and read each button's name instead.
+- If one map window can't be saved when Foundry reloads, the other open maps still come back where they were.
+
 ## 1.3.0
 
 - Labels under a name: rest the pointer on someone and click **Add a label** under their name (or click the name itself) to give them a short label, such as *Iron Knight* or *Deceased*. Each map keeps its own labels, separate from the actor. Up to three lines (Enter starts a new one, and a long line wraps) and 120 characters, with the full text in the portrait's tooltip. Everything changed in the bar (the words, the side, italics and chips) shows on the map as you make it, for you alone. **Save** (or Ctrl+Enter) keeps it all as one undo step; Escape, the ×, or clicking away puts it back as it was. Group outlines, the smallest a group can be resized to, and where a new person is put down all leave room for a label.
