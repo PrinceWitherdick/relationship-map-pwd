@@ -377,6 +377,8 @@ export class RelmapTieBar extends RelmapBoardBar {
 		this._inksInUse = inksInUse ?? (() => []);
 
 		this.words = this._field;
+		/** The box's hint as the template wrote it, given back to a reader who may write. See `_fill`. */
+		this._wordsHint = this.words?.placeholder ?? "";
 		/** The answer as it stands, and the press that drops the palette: one disc and one word. */
 		this.inkOpen = this.el?.querySelector?.("[data-relmap-tie='inkopen']") ?? null;
 		this.inkMark = this.el?.querySelector?.("[data-relmap-tie-mark='ink']") ?? null;
@@ -826,6 +828,9 @@ export class RelmapTieBar extends RelmapBoardBar {
 			this.words.value = edge.label ?? "";
 			this._saved = this.words.value;
 			this.words.disabled = !this._canEdit();
+			// ⚠ NO "TYPE WHAT THIS LINE SAYS" IN A BOX THAT CANNOT BE TYPED IN: an invitation the
+			// reader cannot take up reads as a broken box. The box itself is dimmed in the stylesheet.
+			this.words.placeholder = this.words.disabled ? "" : this._wordsHint;
 		}
 		// ⚠ THE COLOUR CONTROLS ARE DISABLED AND NOT MERELY IGNORED. A press that does nothing is a
 		// press a reader can still make; a palette left live to a reader who may only look would

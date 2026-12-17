@@ -3176,6 +3176,7 @@ textarea.relmap-tiebar-words::placeholder {
 
    ⚠ `.relmap-tiebar-btn` IS DELIBERATELY NOT IN THIS LIST, though it heads the two lists
    above: a tool on the bar is taken away when it cannot be used, never greyed. */
+textarea.relmap-tiebar-words:disabled,
 .relmap-tiebar-inkopen:disabled,
 .relmap-tiebar-dashopen:disabled,
 .relmap-tiebar-sizeopen:disabled,

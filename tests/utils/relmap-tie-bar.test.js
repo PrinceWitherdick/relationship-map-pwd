@@ -440,6 +440,22 @@ describe("opening the bar on a line", () => {
 		expect(dom.pop.hidden).toBe(true);
 	});
 
+	// A box that says "Type what this line says" and will not take a letter reads as broken, so a
+	// reader who may only look gets the box shut and no hint, and one who may write gets it back.
+	it("shuts the words box, hint and all, for a reader who may only look", () => {
+		dom.words.placeholder = "Type what this line says";
+		let may = false;
+		const { bar } = make(dom, { canEdit: () => may });
+		bar.open("e1");
+		expect(dom.words.disabled).toBe(true);
+		expect(dom.words.placeholder).toBe("");
+		bar.close();
+		may = true;
+		bar.open("e1");
+		expect(dom.words.disabled).toBe(false);
+		expect(dom.words.placeholder).toBe("Type what this line says");
+	});
+
 	// ⚠ NEITHER THE WORDS NOR THE ICONS CAN BE WRITTEN IN THE TEMPLATE. Which of the pair is drawn
 	// on the left is a fact about where two portraits are sitting, and it changes when either is
 	// dragged: a fixed left arrow means "towards Sonya" on one board and "towards Mike" a minute
