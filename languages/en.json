@@ -284,6 +284,10 @@
       "newHint": "Start another collection, and name the first map in it.",
       "boardCount": "{count} map(s)"
     },
+    "window": {
+      "detach": "Pop out",
+      "attach": "Pop back in"
+    },
     "pages": {
       "label": "Maps in this collection",
       "untitled": "New map",

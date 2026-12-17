@@ -3,7 +3,7 @@
 // is why they share a file. See `contentElement`.
 
 import { escHtml } from "../utils/strings.js";
-import { CTA_CLASS, dialogWindow, themedDialogClasses } from "../utils/window-theme.js";
+import { CTA_CLASS, themedDialogOptions } from "../utils/window-theme.js";
 
 /**
  * Present a one-of-N chooser and resolve to the picked option's id.
@@ -164,8 +164,8 @@ export function promptForTexts({ title, buttonLabel, fields, lead = "", icon = "
  */
 function showTextPrompt({ title, icon, buttonLabel, width, content, names }) {
 	return foundry.applications.api.DialogV2.prompt({
-		classes: themedDialogClasses("relmap-text-prompt-dialog"),
-		window: dialogWindow(title, icon),
+		// Our chrome, and where the reader is working: a map popped out into a window of its own asks there.
+		...themedDialogOptions("relmap-text-prompt-dialog", title, icon),
 		position: { width },
 		content,
 		render: (_event, dialog) => {
@@ -194,7 +194,6 @@ function showTextPrompt({ title, icon, buttonLabel, width, content, names }) {
 				String(button.form.elements.namedItem(name)?.value ?? "").trim(),
 			])),
 		},
-		rejectClose: false,
 	});
 }
 
@@ -215,8 +214,7 @@ function promptRows({ title, icon, rows, buttonLabel, width, read, onShow = null
 	const content = contentElement(`<div class="relmap-content-picker">${rows}</div>`);
 
 	return foundry.applications.api.DialogV2.prompt({
-		classes: themedDialogClasses("relmap-content-picker-dialog"),
-		window: dialogWindow(title, icon),
+		...themedDialogOptions("relmap-content-picker-dialog", title, icon),
 		position: { width },
 		content,
 		render: (_event, dialog) => {
@@ -229,6 +227,5 @@ function promptRows({ title, icon, rows, buttonLabel, width, read, onShow = null
 			callback: (event, button) =>
 				read(new foundry.applications.ux.FormDataExtended(button.form).object),
 		},
-		rejectClose: false,
 	});
 }

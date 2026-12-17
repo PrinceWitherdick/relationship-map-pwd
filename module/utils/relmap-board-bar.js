@@ -30,6 +30,7 @@
 //    phase and never looks at `defaultPrevented`.
 
 import { boardGrounds, deepenInk, normalizeHex } from "../relmap/relmap-ink.js";
+import { notifyNear } from "./detached-window.js";
 import { localize } from "./i18n.js";
 
 /** The four keys that walk a row of presses, and which way along it each one goes. */
@@ -432,7 +433,7 @@ export class RelmapBoardBar {
 		if (!this._canEdit()) {
 			if (this._lostSaid !== said) {
 				this._lostSaid = said;
-				globalThis.ui?.notifications?.warn?.(localize("RELMAP.editLost"));
+				notifyNear(null, "warn", localize("RELMAP.editLost"));
 			}
 			return undefined;
 		}

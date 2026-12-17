@@ -146,6 +146,27 @@ describe("refreshOpenWindows", () => {
 		expect(apps[12].refreshTheme).not.toHaveBeenCalled();
 	});
 
+	// A map popped out into a browser window of its own (v14) is on another page; core's manager
+	// searches the main one and every detached one.
+	it("re-themes windows of ours in detached browser windows too", () => {
+		reader({ scheme: "dark" });
+		const out = windowRoot([WINDOW_CLASS, "themed", "theme-light"], "21");
+		const apps = { 21: { refreshTheme: vi.fn() } };
+		globalThis.ui = { ...SAVED.ui, windows: apps };
+		globalThis.document = { querySelectorAll: vi.fn(() => []) };
+		const foundryWas = globalThis.foundry;
+		const querySelectorAll = vi.fn(() => [out]);
+		globalThis.foundry = { ...foundryWas, applications: { ...foundryWas?.applications, detached: { querySelectorAll } } };
+		try {
+			refreshOpenWindows();
+		} finally {
+			globalThis.foundry = foundryWas;
+		}
+		expect(querySelectorAll).toHaveBeenCalledWith(`.${WINDOW_CLASS}`);
+		expect(themesOn(out)).toEqual(["theme-dark"]);
+		expect(apps[21].refreshTheme).toHaveBeenCalledTimes(1);
+	});
+
 	it("does nothing where there is no document", () => {
 		reader({ scheme: "dark" });
 		delete globalThis.document;

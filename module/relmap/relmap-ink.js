@@ -28,6 +28,8 @@
 // actually handles -- a hex from a colour input, and the `hsl()` the ink tokens are declared in --
 // and answers null rather than guessing at anything else.
 
+import { hostWindow } from "../utils/detached-window.js";
+
 /**
  * The class fragment a line wearing a colour of its own is drawn with.
  *
@@ -269,9 +271,9 @@ function rgbToHex(rgb) {
  */
 export function boardGrounds(root = null, scheme = "light") {
 	const read = name => {
-		const said = root && globalThis.getComputedStyle
-			? globalThis.getComputedStyle(root).getPropertyValue(name)
-			: "";
+		// Asked of the window the board is in, which is not the main one once the map is popped out.
+		const host = root ? hostWindow(root) : null;
+		const said = host?.getComputedStyle ? host.getComputedStyle(root).getPropertyValue(name) : "";
 		return parseColour(said);
 	};
 	const fallback = RELMAP_GROUND_FALLBACK[scheme] ?? RELMAP_GROUND_FALLBACK.light;
@@ -343,8 +345,9 @@ export function deepenInk(hex, { grounds = boardGrounds(), floor = RELMAP_INK_FL
  * @returns {string}  the hex, or "" where the token cannot be read (no document, no stylesheet).
  */
 export function resolveInkHex(key, root = null) {
-	if (!root || !globalThis.getComputedStyle) return "";
-	const said = globalThis.getComputedStyle(root).getPropertyValue(`--relmap-ink-${key}`);
+	const host = root ? hostWindow(root) : null;
+	if (!host?.getComputedStyle) return "";
+	const said = host.getComputedStyle(root).getPropertyValue(`--relmap-ink-${key}`);
 	const rgb = parseColour(said);
 	return rgb ? rgbToHex(rgb) : "";
 }

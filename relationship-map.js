@@ -15,6 +15,7 @@ import { openRelationshipMap } from "./module/dialogs/RelationshipMapWindow.js";
 import { addOpenMapsButton, hideRelationshipMapRows } from "./module/hooks/journal-directory-maps.js";
 import { installThemeFollower, openWindows, refreshOpenWindows } from "./module/utils/window-theme.js";
 import { installWindowRestore } from "./module/utils/window-restore.js";
+import { guardDialogClose, trackReaderWindow } from "./module/utils/detached-window.js";
 import { localize } from "./module/utils/i18n.js";
 import { keepDeadChipsCurrent, keepSavedFacesCurrent, sweepStaleFaces } from "./module/relmap/relmap-faces.js";
 import { deathEffectActor } from "./module/relmap/relmap-dead.js";
@@ -51,6 +52,11 @@ async function openMaps(which = null) {
 Hooks.once("init", () => {
 	registerSettings({ onHighContrast: () => refreshOpenWindows() });
 	installThemeFollower();
+	// Which browser window the reader is working in, so a dialog opened from a popped-out map opens
+	// there (v14; module/utils/detached-window.js).
+	trackReaderWindow();
+	// And so an Escape pressed in the main window leaves the questions it asks there alone.
+	guardDialogClose();
 
 	// THE SHEET A MAP'S JOURNAL ENTRY OPENS AS: a bouncer that opens the board instead of a blank
 	// prose sheet. `makeDefault: false`, because core clears every other sheet's default for the type

@@ -23,6 +23,7 @@ It works with any game system.
 - **Undo and redo** for your own changes on a map (Ctrl+Z, Ctrl+Shift+Z), never anybody else's.
 - **Drawn for your eyes.** Four dials under the map make names, words, lines and arrowheads bigger or smaller for you alone, and a checkbox hides the captions. A client setting draws every map in high contrast, with a dash pattern per colour so colour is never the only thing telling two lines apart.
 - **Light and dark.** Follows Foundry's own light or dark setting for application windows.
+- **Pop out** (Foundry v14). **Pop out** on the window's title bar moves the map into a browser window of its own, to keep beside the table or on a second screen. Its dialogs and messages appear in that window too, and so do the sheets of the people on it on systems whose sheets are built for Foundry v13 and later. **Pop back in** puts it back where it was.
 - **Out of the way.** Collections are kept out of the Journal sidebar list. A "Relationship Maps" button in the Journal sidebar opens the map you were last on, and map windows you leave open come back after a reload.
 
 ## Installation

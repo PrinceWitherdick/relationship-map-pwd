@@ -17,6 +17,7 @@
 // behind it either way.
 
 import { themedDialogClasses } from "./window-theme.js";
+import { hereRenderOptions } from "./detached-window.js";
 
 /**
  * Ask core's Create Actor dialog for a new actor.
@@ -34,7 +35,21 @@ export async function createPerson() {
 	if (typeof cls?.createDialog !== "function") return null;
 	const data = game.user?.isGM ? {} : { ownership: { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER } };
 	const dialog = { classes: themedDialogClasses("relmap-create-person-dialog") };
+	// IN A POPPED-OUT MAP'S OWN WINDOW when that is where the reader is working (v14): `renderOptions`
+	// rides through core's `createDialog` into `DialogV2.prompt`, which renders with it. Only then, so
+	// on the main window core is handed exactly what it was before.
+	//
+	// AND THE NEW ACTOR'S SHEET WITH IT, which is v14's FOURTH argument: the options core renders that
+	// sheet with (client-document.mjs `createDialog`). Without it the sheet opened on the main screen,
+	// behind the reader's back. A fresh object for each, because core writes into the fourth. v13 has
+	// no such argument and no detached windows, so on v13 `here` is empty and the call is three long.
+	const here = hereRenderOptions();
+	const args = [data, {}, dialog];
+	if (here.window) {
+		dialog.renderOptions = here;
+		args.push({ window: { ...here.window } });
+	}
 	// Only an Actor goes on the map as a person: a system's own dialog may answer with anything.
-	const made = await cls.createDialog(data, {}, dialog);
+	const made = await cls.createDialog(...args);
 	return made?.documentName === "Actor" ? made : null;
 }

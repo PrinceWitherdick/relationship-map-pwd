@@ -16,6 +16,7 @@
 // for the same reason: every rule that paints the board for it hangs off that one class.
 
 import { getBooleanSetting } from "../settings.js";
+import { hereRenderOptions } from "./detached-window.js";
 
 /** The class on the root of every window this module opens. Everything themed hangs off it. */
 export const WINDOW_CLASS = "relmap-window";
@@ -44,6 +45,21 @@ export const CTA_CLASS = "relmap-cta";
  */
 export function dialogWindow(title, icon = "") {
 	return icon ? { title, icon } : { title };
+}
+
+/**
+ * What every DialogV2 of ours opens with: our chrome (`themedDialogClasses`), its title bar,
+ * `rejectClose: false` (dismissing it means "no" rather than throwing), and the browser window the
+ * reader is working in (`hereRenderOptions`), so a map popped out onto a second screen asks there.
+ * One spelling, so the next dialog cannot leave one of them out.
+ */
+export function themedDialogOptions(cls, title, icon = "") {
+	return {
+		classes: themedDialogClasses(cls),
+		window: dialogWindow(title, icon),
+		rejectClose: false,
+		renderOptions: hereRenderOptions(),
+	};
 }
 
 /** "dark" or "light": the scheme core would give an application window right now. */
@@ -114,12 +130,21 @@ export function refreshOpenWindows() {
 	}
 }
 
-/** Every open window of ours on the page, as `[root, app]`; `app` is null where core has none for it. */
+/**
+ * Every open window of ours, as `[root, app]`; `app` is null where core has none for it.
+ *
+ * On the main page AND in every detached browser window (v14): a map popped out into one, or a
+ * dialog that followed it there, is still ours to re-theme. Core's manager searches them all.
+ */
 export function openWindows() {
+	const detached = globalThis.foundry?.applications?.detached;
 	const doc = globalThis.document;
-	if (!doc?.querySelectorAll) return [];
-	return [...doc.querySelectorAll(`.${WINDOW_CLASS}`)]
-		.map(root => [root, globalThis.ui?.windows?.[root.dataset?.appid] ?? null]);
+	const selector = `.${WINDOW_CLASS}`;
+	let roots;
+	if (typeof detached?.querySelectorAll === "function") roots = detached.querySelectorAll(selector);
+	else if (doc?.querySelectorAll) roots = [...doc.querySelectorAll(selector)];
+	else return [];
+	return roots.map(root => [root, globalThis.ui?.windows?.[root.dataset?.appid] ?? null]);
 }
 
 /** Follow core's colour scheme and this module's high-contrast switch. Call once, from `init`. */

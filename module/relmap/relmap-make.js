@@ -5,6 +5,7 @@
 // window, and so is every collection after it. Both are named by the reader: nothing arrives that
 // nobody asked for, and the window opens on a map rather than on an empty collection.
 
+import { notifyNear } from "../utils/detached-window.js";
 import { format, localize } from "../utils/i18n.js";
 import { pickContentOption, promptForTexts } from "../dialogs/content-picker.js";
 import {
@@ -84,7 +85,7 @@ async function askForNewRelationshipMap() {
 	} catch (err) {
 		console.error("Relationship Map | the first map of a new collection could not be made", err);
 	}
-	if (!page) ui.notifications?.warn?.(localize("RELMAP.pages.firstFailed"));
+	if (!page) notifyNear(null, "warn", localize("RELMAP.pages.firstFailed"));
 	return entry;
 }
 

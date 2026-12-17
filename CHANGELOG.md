@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Pop out** (Foundry v14): a button on the map window's title bar moves the map into a browser window of its own, to keep on a second screen or beside the table. Everything on the board works there, from dragging, panning and zooming to the bars, Ctrl+Z, Escape to cancel a drag, and the window resizing with the map. The dialogs the map opens (Add someone, New person, New map, renaming, confirmations) open in that window too, and so do its messages ("Already on the map" and the like). On systems whose sheets are built for Foundry v13 and later, so does the sheet of someone you double-click or make, unless their sheet is already open elsewhere; an older-style sheet opens on the main screen. **Pop back in** puts the map back where it was in the main window. Closing the browser window closes the map, and an Escape pressed in the main window no longer closes a popped-out map or the questions it is asking there. Reloading the popped-out window puts the map back in the main window, and after reloading Foundry itself a map that was popped out comes back in the main window too. Foundry v13 has no pop-out of its own, so the button only appears on v14.
+
 ## 1.3.1
 
 - Clicking a line opens its bar with a box at the top to type in, showing *Type what this line says*, so it is clear the line can be written on. The words still appear on the line as you type. The box grows with a long caption, up to the width of the window, and a line break pasted into it becomes a space.
