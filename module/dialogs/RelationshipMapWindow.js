@@ -78,6 +78,7 @@ import { DRAFT_CHIP_ID, RelmapPersonBar } from "../utils/relmap-person-bar.js";
 import { changedSavedFace, everyBoard, writeBoards } from "../relmap/relmap-faces.js";
 import { actsForDocument } from "../utils/primary-gm.js";
 import { touchesFlag } from "../utils/touches-flag.js";
+import { pictureFileName, savePictureFile, takeBoardPicture } from "../utils/board-picture.js";
 import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
@@ -3121,17 +3122,25 @@ export class RelationshipMapWindow extends RelmapDialog {
 			icon: "fas fa-diagram-project",
 			onclick: () => this._switchMap(),
 		});
-		// POP OUT, IN FRONT OF CLOSE, on a core that can (v14): the map in a browser window of its own, to
-		// put on a second screen. Core offers its own windows this from their header; the map is AppV1,
-		// which core never offers it to, so it is offered here, just in front of Close as core's own sits.
-		if (canDetach()) {
-			const closeAt = buttons.findIndex(button => button.class === "close");
-			buttons.splice(closeAt < 0 ? buttons.length : closeAt, 0, {
-				...this._detachControl(),
-				class: "relmap-map-detach",
-				onclick: () => this._toggleDetached(),
-			});
-		}
+		// IN FRONT OF CLOSE, in this order, as one run:
+		//  • A PICTURE OF THE MAP THAT IS UP, for everybody, a reader who may only look included: it writes
+		//    nothing to the map. Beside Pop out, the other press up here that belongs to this reader alone.
+		//    Not on the strip of tabs with the board's own tools, because a reader who may only look at a
+		//    collection of one map gets no strip at all (`_showsPages`).
+		//  • POP OUT, on a core that can (v14): the map in a browser window of its own, to put on a second
+		//    screen. Core offers its own windows this from their header; the map is AppV1, which core never
+		//    offers it to, so it is offered here, just in front of Close as core's own sits.
+		const closeAt = buttons.findIndex(button => button.class === "close");
+		buttons.splice(closeAt < 0 ? buttons.length : closeAt, 0, {
+			label: localize("RELMAP.window.picture"),
+			class: "relmap-map-picture",
+			icon: "fa-solid fa-camera",
+			onclick: () => this._savePicture(),
+		}, ...(canDetach() ? [{
+			...this._detachControl(),
+			class: "relmap-map-detach",
+			onclick: () => this._toggleDetached(),
+		}] : []));
 		return buttons;
 	}
 
@@ -3177,6 +3186,62 @@ export class RelationshipMapWindow extends RelmapDialog {
 			this._paintDetachButton();
 			this.render();
 		});
+	}
+
+	/**
+	 * Save the map that is up as a PNG: the board as this reader sees it (their dials, their theme,
+	 * captions on or off), at 1:1 and twice the pixels, cropped to what is on it. See
+	 * utils/board-picture.js for how, and for what is left out.
+	 *
+	 * ONE AT A TIME: a second press while the first is still drawing is not queued, so an impatient
+	 * double-click is one file and not two; it is told the first is still being drawn, and the button
+	 * says it is busy (`aria-busy`) until it is. Nothing in the drawing waits for ever
+	 * (board-picture.js `FETCH_TIMEOUT_MS`), so it is never busy for good.
+	 *
+	 * NAMED AT THE PRESS: the file is called what the map was called when it was asked for, not what a
+	 * rename that landed while the picture was drawn made it.
+	 *
+	 * A MINIMISED WINDOW IS OPENED OUT FIRST. Its board is not laid out, so it has no size to measure,
+	 * and the picture is of the board as the reader would see it open.
+	 */
+	async _savePicture() {
+		if (this._picturing) {
+			notifyNear(this, "info", localize("RELMAP.window.pictureBusy"));
+			return;
+		}
+		if (!this._boardEl()) return;
+		const name = pictureFileName([this.entry?.name, this.mapPage?.name], localize("RELMAP.window.pictureName"));
+		const button = this.element?.[0]?.querySelector?.(".window-header .relmap-map-picture");
+		this._picturing = true;
+		button?.setAttribute("aria-busy", "true");
+		button?.setAttribute("aria-disabled", "true");
+		try {
+			if (this._minimized) await this.maximize();
+			const board = this._boardEl();
+			if (!board) return;
+			const shot = await takeBoardPicture(board);
+			if (!shot) {
+				notifyNear(this, "info", localize("RELMAP.window.pictureEmpty"));
+				return;
+			}
+			// From the board's own document, which is the popped-out window's for a map popped out.
+			savePictureFile(board.ownerDocument, shot.blob, name);
+			this._announce(format("RELMAP.window.pictureSaved", { name }));
+			if (shot.missing) {
+				notifyNear(this, "warn", format("RELMAP.window.pictureMissing", { count: shot.missing }));
+			}
+		} catch (err) {
+			if (err?.reason === "hidden") notifyNear(this, "warn", localize("RELMAP.window.pictureHidden"));
+			else if (err?.reason === "too-large") notifyNear(this, "error", localize("RELMAP.window.pictureTooLarge"));
+			else {
+				console.error("Relationship Map | could not save a picture of the map", err);
+				notifyNear(this, "error", localize("RELMAP.window.pictureFailed"));
+			}
+		} finally {
+			this._picturing = false;
+			button?.removeAttribute("aria-busy");
+			button?.removeAttribute("aria-disabled");
+		}
 	}
 
 	/** Maps open where they are asked for, and never into a detached window just because it has focus. */
