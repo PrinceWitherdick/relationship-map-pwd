@@ -37,7 +37,7 @@ import {
 	personReach, relmapSizeProperties, seatAlong, spreadLabels,
 } from "../utils/relmap-geometry.js";
 import {
-	RELMAP_CHIP_ICONS, RELMAP_CHIP_NAME_MAX,
+	RELMAP_CHIP_ICONS, RELMAP_CHIP_IMAGE_MAX, RELMAP_CHIP_NAME_MAX,
 	RELMAP_DASHES, RELMAP_DASH_DEFAULT, RELMAP_DIRS, RELMAP_FLAG, RELMAP_GROUP_DASHES, RELMAP_GROUP_SHAPES, RELMAP_INKS,
 	RELMAP_LABEL_MAX, RELMAP_SIDES, RELMAP_SIDE_DEFAULT, RELMAP_SUBTITLE_LINES, RELMAP_SUBTITLE_MAX, RELMAP_SEAT_MIN,
 	RELMAP_SIZES, RELMAP_SIZE_MAX, RELMAP_SIZE_MIN,
@@ -81,7 +81,7 @@ import { touchesFlag } from "../utils/touches-flag.js";
 import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
-import { attachApp, canDetach, detachApp, hostWindow, notifyNear } from "../utils/detached-window.js";
+import { attachApp, canDetach, detachApp, hereRenderOptions, hostWindow, notifyNear } from "../utils/detached-window.js";
 import { HostFrame } from "../utils/host-frame.js";
 
 // Plain literals, not built from MODULE_ID: tests/templates/partial-registration.test.js proves
@@ -99,6 +99,18 @@ const FOCUS_KEYS = Object.freeze([
 	"data-relmap-open", "data-relmap-subtitle", "data-relmap-handle", "data-relmap-remove",
 	"data-relmap-words", "data-relmap-group",
 ]);
+
+/** What the chip form says about a chip's own image, by the person bar's word for it (`onBadImage`). */
+const CHIP_IMAGE_SAID = Object.freeze({
+	type: "RELMAP.chips.imageBad",
+	long: "RELMAP.chips.imageLong",
+	local: "RELMAP.chips.imageLocal",
+	slashes: "RELMAP.chips.imageSlashes",
+	chars: "RELMAP.chips.imageChars",
+	missing: "RELMAP.chips.imageMissing",
+	opaque: "RELMAP.chips.imageOpaque",
+	browse: "RELMAP.chips.browseGone",
+});
 
 /**
  * The element under `root` whose `attr` is exactly `value`, or null. Walked rather than built into a
@@ -812,6 +824,15 @@ export class RelationshipMapWindow extends RelmapDialog {
 						{ key: "", glyph: "fa-ban", name: localize("RELMAP.chips.noIcon") },
 						...RELMAP_CHIP_ICONS.map(key => ({ key, glyph: key, name: localize(`RELMAP.chips.icons.${key}`) })),
 					],
+					// AN ICON OF THE TABLE'S OWN, as a path. Core's file browser shows nothing to somebody who
+					// may not browse files (a plain Player, by default), so they get the box without the button
+					// (hidden, not left out: the bar asks again each time the form opens).
+					// ⚠ NO `maxlength` ON THE BOX: it would cut a long address pasted in without a word, and
+					// the half left over could still look like a path. The bar says one is too long instead.
+					image: localize("RELMAP.chips.image"),
+					imagePlaceholder: localize("RELMAP.chips.imagePlaceholder"),
+					browse: localize("RELMAP.chips.browse"),
+					canBrowse: game.user?.can?.("FILES_BROWSE") !== false,
 				},
 			},
 			// ⚠ THE VISIBLE NAMES ONLY. What each of these two can actually do, and what it would
@@ -1595,6 +1616,13 @@ export class RelationshipMapWindow extends RelmapDialog {
 				format(inkMovedKey(chose, used, "RELMAP.chips"), { chose, used }),
 			),
 			onNeedName: () => notifyNear(this, "warn", localize("RELMAP.chips.needName")),
+			// AN ICON OF THE TABLE'S OWN: core's file browser, and what is said when a path will not do.
+			// Asked each time the form opens and on the press, since the right can change under an open board.
+			onBrowseImage: (current, pick) => this._browseChipImage(current, pick),
+			canBrowse: () => game.user?.can?.("FILES_BROWSE") !== false,
+			onBadImage: why => notifyNear(this, "warn",
+				format(CHIP_IMAGE_SAID[why] ?? "RELMAP.chips.imageBad", { max: RELMAP_CHIP_IMAGE_MAX }),
+			),
 		});
 
 		this._teardownDrag = wireRelmapDrag(root, {
@@ -4667,6 +4695,32 @@ export class RelationshipMapWindow extends RelmapDialog {
 			danger: elsewhere > 0,
 		});
 		return !!go;
+	}
+
+	/**
+	 * Core's file browser, for a chip's own icon: opened on `current` (or where it was last), in the
+	 * browser window the reader is working in, and `pick` told the path chosen. Nothing is written: the
+	 * chip form takes the path as if it had been typed.
+	 *
+	 * Browsed BEFORE it is drawn, so it can be drawn where the reader is: core's `render` browses first
+	 * for a picker that has not, and draws it in the main window, whatever it was asked.
+	 */
+	async _browseChipImage(current, pick) {
+		const FilePicker = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+		if (!FilePicker) return;
+		// The bar asks first and hides its button; said here too, for a right taken away in between.
+		if (game.user?.can?.("FILES_BROWSE") === false) {
+			notifyNear(this, "warn", localize("RELMAP.chips.browseGone"));
+			return;
+		}
+		const where = hereRenderOptions();
+		const picker = new FilePicker({ type: "image", current: current ?? "", callback: path => pick(path) });
+		try {
+			await picker.browse(undefined, { render: false });
+			await picker.render({ force: true, ...where });
+		} catch (err) {
+			console.warn("Relationship Map | could not open the file browser", err);
+		}
 	}
 
 	/**

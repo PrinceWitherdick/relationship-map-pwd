@@ -3,6 +3,7 @@
 // bar's row of worn chips, and the chip form's preview.
 
 import { inkPaint } from "../relmap/relmap-ink.js";
+import { isChipImage, readChipIcon } from "../relmap/relmap-store.js";
 import { escHtml as esc } from "./strings.js";
 
 /** What a pill needs to be drawn: its words, its icon, and its ink as a class and an inline colour. */
@@ -16,6 +17,25 @@ export const inkClass = paint => `relmap-ink--${paint.inkKey}`;
 export const inkStyle = paint => (paint.inkHex ? `--relmap-ink-raw:${paint.inkHex}` : "");
 
 /**
+ * A chip's icon as markup: its glyph, or its own image drawn as a mask in the chip's colour (see
+ * relmap-store.js `isChipImage`), or "" for none.
+ *
+ * The image's address is written on the element's own style and not handed through a custom property:
+ * a relative `url()` in a custom property is resolved against the STYLESHEET that reads it, which is
+ * this module's, and "worlds/…/sigil.webp" would be looked for under modules/…/styles/.
+ */
+export function chipIconHtml(value) {
+	// Through the store's own gate, whoever handed it over: what is drawn is what could have been stored.
+	const icon = readChipIcon(value);
+	if (!icon) return "";
+	if (isChipImage(icon)) {
+		const url = `url("${icon}")`;
+		return `<i class="relmap-chip-img" style="${esc(`-webkit-mask-image:${url};mask-image:${url}`)}" aria-hidden="true"></i>`;
+	}
+	return `<i class="fas ${esc(icon)}" aria-hidden="true"></i>`;
+}
+
+/**
  * The pill's markup. A `<span>` on the board; the person bar makes it a `<button>` and adds its own
  * attributes (`attrs`, already escaped) after the class.
  *
@@ -23,7 +43,7 @@ export const inkStyle = paint => (paint.inkHex ? `--relmap-ink-raw:${paint.inkHe
  */
 export function chipPillHtml(paint, { tag = "span", attrs = "" } = {}) {
 	const style = paint.inkHex ? ` style="${esc(inkStyle(paint))}"` : "";
-	const icon = paint.icon ? `<i class="fas ${esc(paint.icon)}" aria-hidden="true"></i>` : "";
+	const icon = chipIconHtml(paint.icon);
 	// No tooltip: the pill says its own name, and the face's tooltip lists every chip the person wears.
 	return `<${tag} class="relmap-chip ${esc(inkClass(paint))}"${attrs}${style}>${icon}`
 		+ `<span class="relmap-chip-text">${esc(paint.name)}</span></${tag}>`;

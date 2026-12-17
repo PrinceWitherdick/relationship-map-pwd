@@ -51,6 +51,40 @@ describe("a tag chip on the board", () => {
 		expect(CSS).not.toMatch(/\.relmap-chip-text \{[^}]*text-box/);
 	});
 
+	// ⚠ AN IMAGE TAKES NO HEIGHT IN THE LINE: its margins pull its box to a line through its middle and
+	// that line is lifted half a cap off the baseline, so it centres on the capitals and leaves the
+	// pill's trimmed line box as it was. The glyph rule's margin shorthand would undo the first half.
+	it("centres a chip's own image on its capitals, filled with the chip's colour", () => {
+		const img = rule(".relmap-chip-img");
+		expect(declared(img, "--relmap-chip-img-size")).toBe("round(1em, 1px)");
+		expect(declared(img, "width")).toBe("var(--relmap-chip-img-size)");
+		expect(declared(img, "height")).toBe("var(--relmap-chip-img-size)");
+		expect(declared(img, "background-color")).toBe("currentColor");
+		expect(declared(img, "mask-size")).toBe("contain");
+		for (const block of [img, rule(".relmap-chip > .relmap-chip-img")]) {
+			expect(declared(block, "margin-block")).toBe("calc(var(--relmap-chip-img-size) / -2)");
+		}
+		expect(declared(rule(".relmap-chip > .relmap-chip-img"), "vertical-align")).toBe("0.5cap");
+		expect(declared(rule(".relmap-suggestion-menu-icon > .relmap-chip-img"), "margin-block"))
+			.toBe("calc(var(--relmap-chip-img-size) / -2)");
+	});
+
+	// ⚠ FORCED COLOURS REPAINT EVERY BACKGROUND IN `Canvas`, and the silhouette is only a background
+	// seen through its mask: let off the forcing, it is filled with the colour forced words take, and
+	// outranks the ink `.relmap-chip > i` paints on it. Not `currentColor`, which is the unforced
+	// theme colour once the forcing is let off.
+	it("keeps a chip's own image visible in forced colours, in the colour its pill's words are forced to", () => {
+		const forced = CSS.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/g) ?? [];
+		const block = forced.find(one => one.includes(".relmap-chip-img"));
+		expect(block).toBeTruthy();
+		expect(block).toMatch(/\.relmap-chip-img,\s*\.relmap-chip > \.relmap-chip-img \{/);
+		expect(declared(block, "forced-color-adjust")).toBe("none");
+		expect(declared(block, "background-color")).toBe("CanvasText");
+		expect(block).not.toMatch(/currentColor/);
+		// After the ink rule it has to outrank at the same weight.
+		expect(CSS.indexOf(block)).toBeGreaterThan(CSS.indexOf(".relmap-chip > i {"));
+	});
+
 	it("takes presses, so a chip's tooltip names it", () => {
 		expect(CSS).toMatch(/\.relmap-subtitle,\s*\.relmap-chips \{ pointer-events: auto; \}/);
 	});

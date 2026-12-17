@@ -2353,6 +2353,20 @@ button.relmap-chip:focus-visible,
 	gap: 2px;
 }
 
+/* AN ICON OF THE TABLE'S OWN, as a path, under the grid: a box as tall as the grid's squares, and the
+   file browser's button one of them. */
+.relmap-chipform-path {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 26px;
+	margin: 0;
+	font-size: 13px;
+}
+.relmap-chipform-path[aria-invalid="true"] {
+	border-color: var(--relmap-danger-border);
+	outline: 1px solid var(--relmap-danger-border);
+}
+
 .relmap-chipform-foot {
 	justify-content: space-between;
 	min-height: 26px;
@@ -2791,6 +2805,49 @@ button.relmap-subtitle:focus-visible {
 	font-size: 1em;
 	font-size: round(1em, 1px);
 	vertical-align: baseline;
+}
+
+/* A CHIP'S OWN IMAGE (a clan's sigil), as a silhouette in the chip's colour: the image is the MASK and
+   the colour is what shows through it, so it reads as the glyphs do in every ink and on both themes.
+   The address is on the element's own style (utils/relmap-chip-pill.js says why).
+
+   ⚠ CENTRED ON THE CAPITALS AND TAKING NO HEIGHT IN THE LINE. Its margins pull its margin box down to
+   a line through its middle, and `vertical-align` lifts that line half a cap height off the baseline:
+   so its middle is the middle of the capitals beside it, and the line box (which the pill's trim cuts
+   to the capitals) is exactly what it would be without it. The same in the Add chip menu. */
+.relmap-chip-img {
+	--relmap-chip-img-size: round(1em, 1px);
+	display: inline-block;
+	width: var(--relmap-chip-img-size);
+	height: var(--relmap-chip-img-size);
+	margin-block: calc(var(--relmap-chip-img-size) / -2);
+	vertical-align: 0.5cap;
+	background-color: currentColor;
+	-webkit-mask-position: center;
+	mask-position: center;
+	-webkit-mask-repeat: no-repeat;
+	mask-repeat: no-repeat;
+	-webkit-mask-size: contain;
+	mask-size: contain;
+}
+.relmap-chip > .relmap-chip-img {
+	margin-block: calc(var(--relmap-chip-img-size) / -2);
+	vertical-align: 0.5cap;
+}
+
+/* ⚠ IN FORCED COLOURS (Windows High Contrast) EVERY BACKGROUND IS REPAINTED IN THE SYSTEM'S `Canvas`,
+   and the silhouette is nothing but a background seen through its mask: it would sink into the pill
+   it sits on. Let off the forcing, it is filled with `CanvasText`, the colour the pill's words are
+   forced to. ⚠ NOT `currentColor`: with the forcing let off, the colour it inherits is the theme's
+   own, unforced (measured in Chromium: the dark theme's pale grey, on the white `Canvas` of a light
+   high-contrast theme). Said again under the ink rule's selector (`.relmap-chip > i`) to outrank it.
+   Its size and place are not touched. */
+@media (forced-colors: active) {
+	.relmap-chip-img,
+	.relmap-chip > .relmap-chip-img {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+	}
 }
 
 /* ⚠ A BLOCK, NEVER A FLEX BOX, AND TRIMMED TO ITS CAPITALS. The trim only reaches a block container's
@@ -4700,4 +4757,5 @@ textarea.relmap-tiebar-words:disabled,
 	color: var(--relmap-ink, currentColor);
 }
 .relmap-suggestion-menu-icon > i { margin: 0; }
+.relmap-suggestion-menu-icon > .relmap-chip-img { margin-block: calc(var(--relmap-chip-img-size) / -2); }
 .relmap-suggestion-menu-icon ~ .relmap-suggestion-menu-value { flex: 1 1 auto; }
