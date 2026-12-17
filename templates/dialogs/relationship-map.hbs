@@ -791,6 +791,41 @@
       </div>
     </div>
 
+    {{!-- FORCES, WHILE IT IS ON: how hard the lines pull, and the two ways out of it. Pinned to the
+          view's top-right corner rather than to anything on the board, because it is about the whole
+          web, and up there it is never under the people moving.
+
+          ⚠ PUT BACK BEFORE KEEP, and Keep last, as Save is last on the person's bar: the forces have
+          moved nobody for the rest of the table until Keep is pressed, so it is the final word.
+          Shown and hidden by `_paintTools`. --}}
+    <div class="relmap-forcebar" role="group" aria-label="{{forceBar.label}}" hidden>
+      <div class="relmap-heft-dial relmap-forcebar-pull" data-tooltip="{{forceBar.pullHint}}">
+        <i class="relmap-heft-mark fas fa-magnet" aria-hidden="true"></i>
+        <span class="relmap-forcebar-name">{{forceBar.pullName}}</span>
+        <button type="button" class="relmap-heft-step" data-relmap-action="pull" data-relmap-step="-1"
+                aria-label="{{forceBar.down}}" {{#if forceBar.atMin}}disabled{{/if}}>
+          <i class="fas fa-minus" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="relmap-heft-now" data-relmap-action="pull" data-relmap-step="0"
+                data-tooltip="{{forceBar.reset}}" aria-label="{{forceBar.now}}"
+                aria-disabled="{{#if forceBar.atBase}}true{{else}}false{{/if}}">{{forceBar.pct}}%</button>
+        <button type="button" class="relmap-heft-step" data-relmap-action="pull" data-relmap-step="1"
+                aria-label="{{forceBar.up}}" {{#if forceBar.atMax}}disabled{{/if}}>
+          <i class="fas fa-plus" aria-hidden="true"></i>
+        </button>
+      </div>
+      <button type="button" class="relmap-tool" data-relmap-action="forcesback"
+              data-tooltip="{{forceBar.backHint}}" aria-label="{{forceBar.backHint}}">
+        <i class="fas fa-arrow-rotate-left" aria-hidden="true"></i>
+        <span>{{forceBar.back}}</span>
+      </button>
+      <button type="button" class="relmap-tool relmap-add" data-relmap-action="forceskeep"
+              data-tooltip="{{forceBar.keepHint}}" aria-label="{{forceBar.keepHint}}">
+        <i class="fas fa-check" aria-hidden="true"></i>
+        <span>{{forceBar.keep}}</span>
+      </button>
+    </div>
+
   </div>
 
   {{!-- THE FOOTER: WHAT THIS READER SEES, AND WHAT THEY CAN DO.
@@ -911,7 +946,9 @@
 
           ⚠ NO "TIDY UP". Where somebody is standing on a board is only ever where somebody put
           them: a tool that laid the whole board out again would throw away, in one press, an
-          arrangement a table built up over a campaign. --}}
+          arrangement a table built up over a campaign. FORCES is the one way to have the board
+          laid out for you, and it keeps to that: it moves people on one reader's screen only,
+          and nothing is written until they press Keep, as one step they can undo. --}}
     {{#if canEdit}}
     <div class="relmap-foot-tools">
       {{!-- TAKING A CHANGE BACK, AND PUTTING IT FORWARD AGAIN.
@@ -974,6 +1011,16 @@
               data-tooltip="{{this.lineHint}}" aria-label="{{this.lineHint}}">
         <i class="fas fa-bezier-curve" aria-hidden="true"></i>
         <span>{{this.lineLabel}}</span>
+      </button>
+
+      {{!-- FORCES: the board laid out live by its own lines, on this reader's screen until they press
+            Keep in the bar it raises over the board. Pressed again, it stops and puts everybody back.
+            `aria-pressed` is written by `_paintTools`. --}}
+      <button type="button" class="relmap-tool relmap-forcestool"
+              data-relmap-action="forces" aria-pressed="false"
+              data-tooltip="{{this.forcesHint}}" aria-label="{{this.forcesHint}}">
+        <i class="fas fa-circle-nodes" aria-hidden="true"></i>
+        <span>{{this.forcesLabel}}</span>
       </button>
 
       {{!-- MAKING SOMEBODY NEW AND PUTTING THEM ON, for whoever may create actors, players included

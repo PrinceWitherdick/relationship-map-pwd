@@ -39,6 +39,16 @@ export function registerSettings({ onHighContrast = null } = {}) {
 		default: {},
 	});
 
+	// How hard the lines pull their people together while this client has Forces on, as a whole
+	// percentage. The reader's own, like the weights: Forces moves nothing for anybody else until Kept.
+	// See relmap/relmap-forces.js.
+	game.settings.register(MODULE_ID, "forcePull", {
+		scope: "client",
+		config: false,
+		type: Number,
+		default: 100,
+	});
+
 	// The board drawn for a reader who cannot rely on colour: the eight line colours raised to 4.5:1,
 	// each drawn with its own dash pattern, and a heavier rim round every face.
 	game.settings.register(MODULE_ID, "highContrast", {

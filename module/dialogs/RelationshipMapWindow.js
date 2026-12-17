@@ -43,7 +43,7 @@ import {
 	RELMAP_SIZES, RELMAP_SIZE_MAX, RELMAP_SIZE_MIN,
 	addEdgePatch, addGroupPatch, chipPatch, chipsWorn, dropChipPatch, nodeChipsPatch,
 	dropEdgePatch, dropGroupPatch, dropNodePatch, edgePatch, fanIndexes,
-	groupMembersPatch, groupPatch, nodePatch, pruneDeadPatch, readSeat, seatArrivals, takenSpots, withPersonChange,
+	groupMembersPatch, groupPatch, nodePatch, pruneDeadPatch, readSeat, seatArrivals, takenSpots, withPersonChange, withSpots,
 } from "../relmap/relmap-store.js";
 import {
 	RELMAP_INK_ACROSS, RELMAP_INK_PRESETS, boardGrounds, inkPaint, legibleHex, luminance, normalizeHex,
@@ -83,6 +83,10 @@ import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
 import { attachApp, canDetach, detachApp, hereRenderOptions, hostWindow, notifyNear } from "../utils/detached-window.js";
+import {
+	RELMAP_PULL_BASE, RELMAP_PULL_MAX, RELMAP_PULL_MIN, RELMAP_PULL_STEP, ForcesSession, getPull, rememberPull,
+} from "../relmap/relmap-forces.js";
+import { prefersReducedMotion } from "../utils/reduced-motion.js";
 import { HostFrame } from "../utils/host-frame.js";
 
 // Plain literals, not built from MODULE_ID: tests/templates/partial-registration.test.js proves
@@ -122,6 +126,31 @@ function elementWith(root, attr, value) {
 		if (el.getAttribute?.(attr) === value) return el;
 	}
 	return null;
+}
+
+/**
+ * One stepped dial written after a press: the weights' and the Forces' Pull. `sel` picks the dial's
+ * three buttons, told apart by `data-relmap-step` (-1, 0 the readout, 1).
+ *
+ * AT THE BASE THERE IS NOWHERE TO GO BACK TO, so the readout stops being a button and goes on being a
+ * readout. `aria-disabled` and not `disabled`: a screen reader moving through this corner should still
+ * meet the number, and a disabled button is skipped by some of them entirely.
+ *
+ * THE TWO ARROWS GO DEAD AT THE ENDS rather than pressing to no effect. The dial's reader holds the
+ * value inside the bounds whatever arrives, so this only tells the reader what that gate is about to do.
+ */
+function paintDial(root, sel, { pct, min, max, base, now }) {
+	const button = step => root.querySelector(`${sel}[data-relmap-step="${step}"]`);
+	const readout = button("0");
+	if (readout) {
+		readout.textContent = `${pct}%`;
+		readout.setAttribute("aria-disabled", String(pct === base));
+		readout.setAttribute("aria-label", now);
+	}
+	const down = button("-1");
+	if (down) down.disabled = pct <= min;
+	const up = button("1");
+	if (up) up.disabled = pct >= max;
 }
 
 /** How long a burst of remote writes is allowed to coalesce before the board repaints. */
@@ -207,7 +236,8 @@ const NUDGE_COMMIT_MS = 250;
 const BOARD_CONTROLS =
 	"[data-relmap-node], [data-relmap-handle], [data-relmap-remove], [data-relmap-edge], "
 	+ "[data-relmap-hit], [data-relmap-open], [data-relmap-action], .relmap-tiebar, "
-	+ "[data-relmap-group], [data-relmap-group-hit], [data-relmap-grip], .relmap-groupbar, .relmap-personbar";
+	+ "[data-relmap-group], [data-relmap-group-hit], [data-relmap-grip], .relmap-groupbar, .relmap-personbar, "
+	+ ".relmap-forcebar";
 
 /**
  * And which of them a RIGHT press must not start one from either.
@@ -224,7 +254,7 @@ const BOARD_CONTROLS =
  * board out from under that press would move the very thing they were reading while they chose. So
  * the bar refuses the drag, and everything actually drawn on the board gives way to it.
  */
-const BOARD_MENUS = ".relmap-tiebar, .relmap-groupbar, .relmap-personbar";
+const BOARD_MENUS = ".relmap-tiebar, .relmap-groupbar, .relmap-personbar, .relmap-forcebar";
 
 /**
  * ONE GLYPH APIECE FOR THE CORNER OVER THE BOARD, and each is a picture of the thing it resizes
@@ -288,6 +318,13 @@ const TOOLS = Object.freeze({
 	group: { needsEdit: true, run: app => app._groupTool() },
 	// DRAWING LINES FROM ANY FACE, not only the small handle on its rim. See `_lineTool`.
 	lines: { needsEdit: true, run: app => app._lineTool() },
+	// FORCES: the board laid out live by its own lines, on this reader's screen only, until Keep
+	// writes it. Gated like an edit because Keep is one, and a reader who may only look has nothing
+	// to keep. The Pull dial and Put back write nothing at all. See `_toggleForces`.
+	forces: { needsEdit: true, run: app => app._toggleForces() },
+	pull: { needsEdit: false, run: (app, button) => app._stepPull(button) },
+	forceskeep: { needsEdit: true, run: app => app._keepForces() },
+	forcesback: { needsEdit: false, run: app => app._stopForces({ said: "RELMAP.forces.putBack" }) },
 	// THE PAGE STRIP'S FOUR, and all four are edits: they make, show, rename and destroy a document.
 	// They are in this table rather than beside the strip's own click handler for the reason the table
 	// exists at all: a tool gated by where it happens to be written is a tool nobody can tell was gated
@@ -766,6 +803,19 @@ export class RelationshipMapWindow extends RelmapDialog {
 			groupHint: localize("RELMAP.groups.toolHint"),
 			lineLabel: localize("RELMAP.lineTool"),
 			lineHint: localize("RELMAP.lineHint"),
+			// FORCES, and the small bar it raises over the board. See `_toggleForces`.
+			forcesLabel: localize("RELMAP.forces.tool"),
+			forcesHint: localize("RELMAP.forces.toolHint"),
+			forceBar: {
+				label: localize("RELMAP.forces.bar"),
+				pullName: localize("RELMAP.forces.pull"),
+				pullHint: localize("RELMAP.forces.pullHint"),
+				...this._pullDial(),
+				keep: localize("RELMAP.forces.keep"),
+				keepHint: localize("RELMAP.forces.keepHint"),
+				back: localize("RELMAP.forces.back"),
+				backHint: localize("RELMAP.forces.backHint"),
+			},
 			groupBar: {
 				label: localize("RELMAP.groups.bar"),
 				name: localize("RELMAP.groups.name"),
@@ -1641,7 +1691,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// into a place ON the line (`seatAlong`) — because the curve, the words' width and the
 			// hole cut for them are one set of numbers, and a second module working out where a
 			// caption sits is exactly how the words and their hole come to disagree.
-			seatAt: id => this._drawn?.shapes?.get(id)?.anchor?.t ?? null,
+			// ⚠ NONE WITH FORCES ON, which arms no slide (a press on the words still opens the bar). The
+			// line on screen is then this reader's own, drawn where the forces have its two people, and a
+			// seat worked out along it is written for a line everybody else sees somewhere else; nor is
+			// `_drawn` the line on screen any longer, since the forces move it without a repaint.
+			seatAt: id => (this._forces ? null : this._drawn?.shapes?.get(id)?.anchor?.t ?? null),
 			onSeatMove: (id, at) => this._slideCaption(id, this._seatUnder(id, at)),
 			onSeat: (id, at) => this._seatCaptionAt(id, this._seatUnder(id, at)),
 			// A slide that was abandoned — Escape, a lost pointer, a board that stopped being this
@@ -1776,6 +1830,10 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// built from, and a fresh bar comes up with both buttons enabled until it is told otherwise.
 		this._paintHistory();
 		this._paintTools();
+		// ⚠ AND THE FORCES' FRAMES, from the browser window the board is in NOW. A render is what follows
+		// a Pop out or a Pop back in, and a frame the forces were waiting on in the window the board has
+		// left (closed, or minimised behind the other) would never come: the web stood frozen.
+		this._forces?.wake();
 		if (this._lit) this._lightPerson(this._lit);
 		if (this._litGroup) this._lightGroup(this._litGroup);
 		// The selection outlives a render (a resize, say), and its marks do not. Except onto a board
@@ -2051,6 +2109,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 		if (!this._root || !this.rendered) return;
 		const board = this._boardEl();
 		if (!board) return;
+		// Whatever changed is told to the forces first, so the plan below draws the web they now have.
+		this._feedForces();
 		const plan = this._plan();
 		const html = await this._renderBoard(plan);
 		// ⚠ WHAT HAD THE FOCUS, taken down AFTER the await and just before the markup goes: the focus can
@@ -3532,7 +3592,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	}
 
 	/** The write itself, once `_write` has taken note of it. */
-	async _writeNow(patch, { announce = "", label = "", coalesce = "", remember = true, onto = null, graph: read = null } = {}) {
+	async _writeNow(patch, { announce = "", label = "", coalesce = "", remember = true, onto = null, graph: read = null, onFail = null } = {}) {
 		if (!patch) return false;
 		const doc = this.boardDoc;
 		// ⚠ NO BOARD, NO WRITE, AND NOTHING SAID. `applyPatch` refuses a null document anyway, but only
@@ -3567,7 +3627,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 		try {
 			if (!await applyPatch(doc, patch)) return false;
 		} catch (err) {
-			this.reportWriteFailure(localize("RELMAP.noun"), err);
+			// `onFail` is for a caller with its own words for the failure and its own repaint to follow
+			// (`_keepForces`), and is handed the error instead: reported here as well, the reader was told
+			// twice, and the board redrawn under the forces the caller was about to put back.
+			if (onFail) onFail(err);
+			else this.reportWriteFailure(localize("RELMAP.noun"), err);
 			return false;
 		}
 		// Every view of this board repaints its buttons off the history's own word that it moved.
@@ -3631,6 +3695,14 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 */
 	async _stepHistory(way) {
 		if (!this.canEdit) return false;
+		// ⚠ NOT WITH FORCES ON. Nothing the forces do is in the history (it is this reader's screen until
+		// Keep), so the step on top is an older change to the whole table's map, and Ctrl+Z pressed to
+		// take back the last drag of the layout took back something else entirely, behind the web. The
+		// buttons are disabled meanwhile (`_paintHistory`); the keys are told why.
+		if (this._forces) {
+			this._announce(localize("RELMAP.forces.noUndo"));
+			return false;
+		}
 		// ⚠ ONE STEP AT A TIME, guarded by the HISTORY, which every view of this board shares (`step`
 		// answers false while one is under way: see `RelmapHistory#step`). And by this window as well, for
 		// a step still in flight on the board the reader has just left by the tab strip: the history in
@@ -3797,23 +3869,26 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const root = this._root;
 		if (!root) return;
 		const history = this._history;
+		// WITH FORCES ON, both stand down and say why (`_stepHistory`).
+		const forced = this._forces ? localize("RELMAP.forces.noUndo") : "";
 		this._paintHistoryButton(root.querySelector("[data-relmap-action='undo']"), {
-			can: history.canUndo, what: history.undoLabel, way: "back",
+			can: !forced && history.canUndo, what: history.undoLabel, way: "back", said: forced,
 		});
 		this._paintHistoryButton(root.querySelector("[data-relmap-action='redo']"), {
-			can: history.canRedo, what: history.redoLabel, way: "forward",
+			can: !forced && history.canRedo, what: history.redoLabel, way: "forward", said: forced,
 		});
 	}
 
 	/** One of them. The accessible name carries WHAT would be taken back, not just "Undo": a reader
 	 * who cannot see the board is exactly the one who needs to be told what a press would change
 	 * before they make it. */
-	_paintHistoryButton(button, { can, what, way }) {
+	_paintHistoryButton(button, { can, what, way, said: why = "" }) {
 		if (!button) return;
 		button.disabled = !can;
-		const said = can
+		// `why` is a reason it stands down that is not an empty history (Forces, for one).
+		const said = why || (can
 			? format(`RELMAP.history.${way}Hint`, { what })
-			: localize(`RELMAP.history.${way}Nothing`);
+			: localize(`RELMAP.history.${way}Nothing`));
 		// AS TEXT: `what` is the reader's own change, and it carries names anybody at the table can type
 		// ("taking Ordga off"). Core draws a plain `data-tooltip` as HTML.
 		button.dataset.tooltipText = said;
@@ -3858,6 +3933,23 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * between the two every frame. Moved together, it is worked out once with both ends in place.
 	 */
 	_previewMoves(moves) {
+		// ⚠ WITH FORCES ON, WHOEVER IS BEING CARRIED IS HELD IN THE SIMULATION, and the simulation's own
+		// frame draws every line -- theirs included -- in one pass. Drawn here as well, the carried lines
+		// would be drawn twice a frame from two different pictures of the board.
+		if (this._forces) {
+			this._forces.hold(moves);
+			return;
+		}
+		this._drawMoves(moves);
+	}
+
+	/**
+	 * Redraw the lines and outlines of the people in `moves`, at those spots. See `_previewMoves`.
+	 *
+	 * `onEdge(shape)` and `onGroup(id, outline)` are told each line and outline as it is drawn, for a
+	 * caller with a bar to carry along with them (`_paintForces`).
+	 */
+	_drawMoves(moves, { onEdge = null, onGroup = null } = {}) {
 		const ids = Object.keys(moves ?? {});
 		if (!ids.length) return;
 		// KEYED BY WHO IS MOVING, so a group and a single portrait never share a preview whose
@@ -3888,6 +3980,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			if (parts) {
 				redrawEdge(parts, this._drawn?.healed ? { ...shape, d: shape.unbroken } : shape, preview.board);
 			}
+			onEdge?.(shape);
 		}
 		// AND EVERY GROUP ANY OF THEM IS IN, whose outline follows its people. Worked out by the same
 		// builder the paint uses, so the drop lands exactly where the reader watched it settle.
@@ -3897,7 +3990,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 				unnamed: preview.unnamed,
 			});
 			for (const { id, outline } of shapes) {
-				if (preview.groupIds.has(id)) redrawGroup(preview.groupParts.get(id), id, outline);
+				if (!preview.groupIds.has(id)) continue;
+				redrawGroup(preview.groupParts.get(id), id, outline);
+				onGroup?.(id, outline);
 			}
 		}
 	}
@@ -3982,6 +4077,12 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * see in between. Putting them back first would flash every line to the old spot for a frame.
 	 */
 	_endPreview(restore = null) {
+		// WITH FORCES ON, the carried people are let go: back where they were picked up if the drag was
+		// abandoned, and otherwise where the drop puts them (`_moveNodes`, which comes in the same breath).
+		if (this._forces) {
+			this._forces.release(restore);
+			return;
+		}
 		if (restore) this._previewMoves(restore);
 		this._preview = null;
 	}
@@ -4010,8 +4111,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const batch = Object.keys(moves ?? {}).sort();
 		const key = batch.length === 1 ? `node:${batch[0]}` : `nodes:${batch.join(",")}`;
 		for (const [id, at] of Object.entries(moves ?? {})) {
-			const el = this._root?.querySelector(`[data-relmap-node="${id}"]`);
-			if (!el) continue;
 			// CLAMPED HERE, unlike the drag preview. A drag is bounded by the pointer and its drop
 			// reconciles the two; a held arrow key is bounded by nothing, so showing it unclamped
 			// would walk the portrait past reach and snap it back the moment the write landed.
@@ -4020,8 +4119,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// REACH AND NOT THE SHEET: a portrait may be walked off the sheet as freely as it may be
 			// dragged off it (`RELMAP_REACH_MIN`).
 			const spot = { x: clampReach(at.x), y: clampReach(at.y) };
-			el.style.left = `${spot.x}%`;
-			el.style.top = `${spot.y}%`;
+			if (!this._paintNodeAt(id, spot)) continue;
 			spots[id] = spot;
 			this._pendingNudge.set(id, spot);
 			(this._nudgeBatch ??= new Map()).set(id, key);
@@ -4192,6 +4290,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * sliding it along on a key that pointed the other way would be the board inventing an answer.
 	 */
 	_nudgeSeat(id, { dx = 0, dy = 0, step = 0 } = {}) {
+		// NOT WITH FORCES ON, for the reason the drag's `seatAt` gives, and said, since the key is swallowed.
+		if (this._forces) {
+			this._announce(localize("RELMAP.forces.noSlide"));
+			return;
+		}
 		const drawn = this._drawn;
 		const shape = drawn?.shapes?.get(id);
 		if (!shape?.curve || !step) return;
@@ -4240,6 +4343,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * "edited a link" step in the undo of a board with no such link.
 	 */
 	_leaveBoard() {
+		// FORCES BELONG TO THE BOARD BEING LEFT, and nothing they did was kept: a render follows.
+		this._stopForces({ repaint: false });
 		// THE SELECTION BELONGS TO THE BOARD BEING LEFT. The same person can stand on two boards of
 		// one map, under different ids, and a selection carried across would pick up nobody or,
 		// worse, somebody the reader never chose on the board they arrive at.
@@ -4340,7 +4445,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * the same breath as the write (nothing here awaits before `_write` reaches the document), so the
 	 * answer cannot go stale between the two.
 	 */
-	async _moveNodes(moves, { coalesce = "" } = {}) {
+	async _moveNodes(moves, { coalesce = "", label: said = "", onFail = null } = {}) {
+		// ⚠ WITH FORCES ON, A MOVE IS THIS READER'S OWN UNTIL KEPT, like everything else the forces do: the
+		// people go where they were put, on this screen, and the web carries on from there. Keep writes
+		// everybody at once (`_keepForces`), which is the one way through here with forces on.
+		if (this._forces) return this._placeInForces(moves);
 		const doc = this.boardDoc;
 		const graph = doc ? readGraph(doc) : null;
 		const here = graph?.nodes ?? {};
@@ -4354,11 +4463,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// to, applied here first so what is painted is what is about to be stored.
 			const spot = { x: clampReach(at?.x), y: clampReach(at?.y) };
 			// ⚠ PAINTED HERE, BEFORE THE AWAIT -- see the paragraph above `_moveNode` for why.
-			const el = this._root?.querySelector(`[data-relmap-node="${id}"]`);
-			if (el) {
-				el.style.left = `${spot.x}%`;
-				el.style.top = `${spot.y}%`;
-			}
+			this._paintNodeAt(id, spot);
 			patch = { ...patch, ...nodePatch(id, spot) };
 			ids.push(id);
 			// HELD AS LANDING until the server has it, a drag's drop as much as an arrow key's: see
@@ -4367,11 +4472,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 			spots.push([id, spot]);
 		}
 		if (!ids.length) return false;
-		const label = ids.length === 1
+		const label = said || (ids.length === 1
 			? localize("RELMAP.history.moved")
-			: format("RELMAP.history.movedMany", { count: ids.length });
+			: format("RELMAP.history.movedMany", { count: ids.length }));
 		try {
-			return await this._write(patch, { label, coalesce, onto: { kind: "nodes", ids }, graph });
+			return await this._write(patch, { label, coalesce, onto: { kind: "nodes", ids }, graph, onFail });
 		} finally {
 			for (const [id, spot] of spots) if (landing.get(id) === spot) landing.delete(id);
 		}
@@ -4390,11 +4495,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * answers from, oldest first.
 	 */
 	_withLanding(graph, { pending = false } = {}) {
+		// WITH FORCES ON, everybody is where the forces have them, underneath any of the above: every
+		// repaint, preview and measurement then draws the web this reader is watching move.
+		if (this._forces) graph = this._forces.withSpots(graph);
 		const moves = pending ? [...(this._landingNudge ?? []), ...(this._pendingNudge ?? [])] : [...(this._landingNudge ?? [])];
-		if (!moves.length || !graph?.nodes) return graph;
-		const nodes = { ...graph.nodes };
-		for (const [id, at] of moves) if (nodes[id]) nodes[id] = { ...nodes[id], x: at.x, y: at.y };
-		return { ...graph, nodes };
+		return withSpots(graph, moves);
 	}
 
 	/**
@@ -4408,6 +4513,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 	_nodeAt(id, graph = null) {
 		if (this._pendingNudge.has(id)) return { ...this._pendingNudge.get(id) };
 		if (this._landingNudge.has(id)) return { ...this._landingNudge.get(id) };
+		// And where the forces have them, which is where they are painted while Forces is on.
+		const forced = this._forces?.spotOf(id);
+		if (forced) return forced;
 		const node = (graph ?? readGraph(this.boardDoc)).nodes[id];
 		return node ? { x: node.x, y: node.y } : null;
 	}
@@ -4936,6 +5044,260 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._announce(localize("RELMAP.lineHint"));
 	}
 
+	// ── Forces ──────────────────────────────────────────────────────────────
+	//
+	// THE BOARD LAID OUT BY ITS OWN LINES, LIVE: every line pulls its two people together, everybody
+	// pushes everybody else away, and the web drifts until the two balance (relmap/relmap-forces.js).
+	//
+	// ⚠ ON THIS READER'S SCREEN ONLY, UNTIL KEPT. Nothing below writes to the map except `_keepForces`.
+	// The people are painted where the forces have them (`_withLanding` puts them there for every
+	// repaint and preview), a drag or an arrow key moves somebody within the forces rather than on the
+	// map (`_previewMoves`, `_moveNodes`), and Put back, or the Forces button again, drops the lot and
+	// draws the board where the document still has it. A reader who set it running on the table's
+	// careful layout has lost nothing until they say Keep, and Keep is one step of their undo.
+	//
+	// AND THE TABLE GOES ON AROUND IT. Another reader's change repaints this board as ever, and the
+	// forces take it in (`_feedForces`): somebody added joins the web where they were put, a line drawn
+	// pulls its two people together, and somebody MOVED in the document (another reader, or an undo)
+	// is put where they were moved to, since that was a deliberate place.
+
+	/** The Forces button on the footer: on, or off and put back. */
+	_toggleForces() {
+		if (this._forces) { this._stopForces({ said: "RELMAP.forces.putBack" }); return; }
+		this._startForces();
+	}
+
+	_startForces() {
+		const doc = this.boardDoc;
+		if (!doc || !this._boardEl()) return;
+		// WHAT THE ARROW KEYS HAVE MOVED AND NOT YET WRITTEN goes down first, as a move of its own: it
+		// was made before the forces, so it is not the forces' to keep or throw away.
+		this._writeNudge();
+		const graph = this._forcesSource(doc);
+		// The simulation and its frames are the session's (relmap/relmap-forces.js); this window paints.
+		this._forces = new ForcesSession(graph, boardMetrics(Object.keys(graph.nodes).length), {
+			pull: getPull(),
+			// Asked once as the forces start, not every frame.
+			still: prefersReducedMotion(),
+			host: () => hostWindow(this._root),
+			paint: () => this._paintForces(),
+			rest: () => this.sync(),
+		});
+		this._announce(localize("RELMAP.forces.on"));
+		this._paintTools();
+		// Undo and Redo stand down while it runs: see `_stepHistory`.
+		this._paintHistory();
+		this._forces.run();
+	}
+
+	/**
+	 * THE BOARD AS THE FORCES ARE TO READ IT, at the start and at every repaint after (`_feedForces`):
+	 * the document, with anybody whose move is still on its way to the server where it sends them.
+	 *
+	 * ⚠ THE SAME AT BOTH ENDS. Started from the moves on their way and then fed the bare document, the
+	 * forces read a person dropped a breath before Forces was pressed as MOVED by somebody else (back to
+	 * where the document still had them), and then moved again when the write landed: they jumped back
+	 * and forth. NOT `_withLanding`, which with forces on lays the forces' own picture over the top, and
+	 * would tell them everybody had been moved to where they already are.
+	 */
+	_forcesSource(doc) {
+		return withSpots(readGraph(doc), [...(this._landingNudge ?? [])]);
+	}
+
+	/**
+	 * Forces off, with nothing kept: the board is drawn again where the document has it. `said` is
+	 * what to tell a screen reader, and `repaint: false` is for a caller about to render anyway.
+	 */
+	_stopForces({ said = "", repaint = true } = {}) {
+		// ⚠ A KEEP STILL WRITING IS NOT TO BRING THESE FORCES BACK if it fails: the reader has stopped
+		// them since, or left the board. See `_keepForces`.
+		this._keeping = null;
+		const forces = this._forces;
+		if (!forces) return;
+		this._forces = null;
+		forces.stop();
+		// ⚠ AND THE ARROW KEYS' LAST MOVES WITH THEM, unwritten. With forces on, a nudge is the forces' like
+		// any other move, and waits out its breath (`NUDGE_COMMIT_MS`) only to be put INTO them. Left
+		// waiting, the timer went off after the forces had stopped, and wrote this reader's private
+		// layout onto the map for the whole table, as a step of their undo. Everything the arrow keys
+		// moved before Forces was pressed was written as it started (`_startForces`), so all of this is
+		// the forces'. `_keepForces` puts it into them before it reads them.
+		this._pendingNudge.clear();
+		this._nudgeBatch?.clear();
+		// The preview was built from the forces' picture of the board.
+		this._preview = null;
+		if (said) this._announce(localize(said));
+		this._paintTools();
+		this._paintHistory();
+		if (repaint) this.sync();
+	}
+
+	/**
+	 * KEEP: write everybody the forces have moved, as ONE step of this reader's undo, and stop.
+	 *
+	 * Stopped FIRST, so the write goes through `_moveNodes` as an ordinary move of several people, and
+	 * the portraits stay where they are (`_moveNodes` holds them there until the server has them).
+	 *
+	 * ⚠ BUT ONLY PAUSED UNTIL THE WRITE HAS LANDED. A write refused (the server, a permission taken away
+	 * mid-session) used to leave the forces stopped and the layout thrown away, with nothing written.
+	 * Now the same session, web and all, comes back on, and the reader is told: they can try Keep again,
+	 * or Put back.
+	 */
+	async _keepForces() {
+		const forces = this._forces;
+		if (!forces) return false;
+		// THE ARROW KEYS' LAST MOVES, still waiting out their breath, are part of the layout on screen: put
+		// into the forces now (with them on, `_writeNudge` writes nothing; see `_moveNodes`).
+		this._writeNudge();
+		// ⚠ AND THE BOARD AS THE DOCUMENT HAS IT NOW, not as the last repaint read it. A repaint can be held
+		// back (a press, a focused field), and somebody another reader moved meanwhile is in the document
+		// and not yet in the forces: read from that stale picture, Keep would write this reader's drift
+		// over the other reader's move. Fed, they are pinned where they were put, and are not written.
+		this._feedForces();
+		const moves = forces.moved();
+		const count = Object.keys(moves).length;
+		const doc = this.boardDoc;
+		this._stopForces({ repaint: !count });
+		if (!count) {
+			this._announce(localize("RELMAP.forces.keptNothing"));
+			return false;
+		}
+		this._keeping = forces;
+		this._announce(format(count === 1 ? "RELMAP.forces.keptOne" : "RELMAP.forces.kept", { count }));
+		// A refusal is told below, ONCE: in Keep's own words where the forces come back, and as any other
+		// failed write where they do not. See `_writeNow`.
+		let failed = null;
+		const written = await this._moveNodes(moves, {
+			label: localize("RELMAP.history.forces"), onFail: err => { failed = err; },
+		});
+		const mine = this._keeping === forces;
+		if (mine) this._keeping = null;
+		if (written) return written;
+		// THE SAME FORCES BACK, unless the reader has moved on since: started another (the button is
+		// free while the write is out), stopped these, left the board, or closed the window.
+		if (!mine || this._forces || !doc || this.boardDoc !== doc || this._closed) {
+			if (failed && !this._closed) this.reportWriteFailure(localize("RELMAP.noun"), failed);
+			else this.sync();
+			return false;
+		}
+		if (failed) console.error("Relationship Map | Could not keep the forces' layout.", failed);
+		this._forces = forces;
+		forces.resume();
+		this._feedForces();
+		this._paintTools();
+		this._paintHistory();
+		const said = localize("RELMAP.forces.keepFailed");
+		this._announce(said);
+		notifyNear(this, "warn", said);
+		this.sync();
+		return false;
+	}
+
+	/** Every portrait, line and outline where the forces have them, without a repaint. */
+	_paintForces() {
+		const forces = this._forces;
+		const root = this._root;
+		if (!forces || !root) return;
+		const spots = forces.sim.spots();
+		// SOMEBODY HELD IS LEFT WHERE THEY ARE: the drag layer is carrying them by its own two custom
+		// properties over the spot they were picked up from, or the arrow keys have put them somewhere
+		// already. Written here as well, they would travel twice as far as the hand.
+		const held = new Set(forces.sim.held());
+		// Every portrait found in ONE walk of the board a frame, rather than one walk per person.
+		const els = new Map();
+		for (const el of root.querySelectorAll("[data-relmap-node]")) els.set(el.getAttribute("data-relmap-node"), el);
+		for (const [id, at] of Object.entries(spots)) {
+			if (!held.has(id)) this._paintNodeAt(id, at, els.get(id) ?? null);
+		}
+		// AN OPEN TIE OR GROUP BAR GOES WITH ITS LINE OR OUTLINE, as the person bar goes with its person
+		// below. Both place themselves off the last PAINT (`_tieAt`, `_groupAt`), and the forces move
+		// everything between paints: left to that, a bar hung over the paper its line had left until
+		// the web came to rest. Carried from the shapes this frame has just drawn, so nothing is read twice.
+		const tieBar = this._tieBar?.isOpen ? this._tieBar : null;
+		const groupBar = this._groupBar?.isOpen ? this._groupBar : null;
+		this._drawMoves(spots, {
+			onEdge: tieBar ? shape => {
+				if (shape.id === tieBar.id) tieBar.follow(shape.id, shape.anchor ?? shape.mid, shape.curve);
+			} : null,
+			onGroup: groupBar ? (id, outline) => {
+				if (id === groupBar.id && outline?.name) {
+					groupBar.slideTo(id, { left: outline.name.left, top: outline.name.top });
+				}
+			} : null,
+		});
+		// THE LIT WEB'S CAPTIONS ARE COPIES, laid over the board at full ink (`_paintLitCaptions`), and
+		// the web moves under a pointer resting on somebody: copied again from the captions just moved,
+		// or they hang where the web was. One person's lines, so a handful of copies a frame.
+		if (this._lit) this._paintLitCaptions(root);
+		const bar = this._personBar;
+		if (bar?.isOpen && bar.id in spots) bar.follow();
+	}
+
+	/**
+	 * People put somewhere with Forces on (a drop, an arrow key's write): let go of in the forces where
+	 * they were put, and painted there. Nothing is written. Answers true, as a move that landed.
+	 */
+	_placeInForces(moves) {
+		for (const [id, spot] of Object.entries(this._forces.place(moves))) this._paintNodeAt(id, spot);
+		return true;
+	}
+
+	/**
+	 * One portrait painted at a spot, in percentages, without a repaint. `el` where the caller has
+	 * already found it. Answers whether they are on the board to paint.
+	 */
+	_paintNodeAt(id, spot, el = this._root?.querySelector(`[data-relmap-node="${id}"]`)) {
+		if (!el) return false;
+		el.style.left = `${spot.x}%`;
+		el.style.top = `${spot.y}%`;
+		return true;
+	}
+
+	/** The board as the document now has it, told to the forces, which start moving again if it changed. */
+	_feedForces() {
+		const forces = this._forces;
+		const doc = this.boardDoc;
+		if (!forces || !doc) return;
+		// Read as the start read it (`_forcesSource` says why it must be the same).
+		const graph = this._forcesSource(doc);
+		forces.feed(graph, boardMetrics(Object.keys(graph.nodes).length));
+	}
+
+	/** The Pull dial in the Forces bar, moved one step, or put back to 100% by its readout. */
+	_stepPull(button) {
+		const step = Number(button?.dataset?.relmapStep) || 0;
+		const now = getPull();
+		const next = rememberPull(step === 0 ? RELMAP_PULL_BASE : now + step * RELMAP_PULL_STEP);
+		this._paintPull(next);
+		if (next === now) return;
+		this._announce(format("RELMAP.forces.pullNow", { pct: next }));
+		this._forces?.setPull(next);
+	}
+
+	/** What the Pull dial says and which of its buttons may be pressed, for the template and the painter. */
+	_pullDial(pull = getPull()) {
+		return {
+			pct: pull,
+			atMin: pull <= RELMAP_PULL_MIN,
+			atMax: pull >= RELMAP_PULL_MAX,
+			atBase: pull === RELMAP_PULL_BASE,
+			down: localize("RELMAP.forces.pullDown"),
+			up: localize("RELMAP.forces.pullUp"),
+			now: format("RELMAP.forces.pullNow", { pct: pull }),
+			reset: localize("RELMAP.forces.pullReset"),
+		};
+	}
+
+	/** The Pull dial written onto the bar after a press. */
+	_paintPull(pull = getPull()) {
+		const bar = this._root?.querySelector?.(".relmap-forcebar");
+		if (!bar) return;
+		paintDial(bar, "[data-relmap-action='pull']", {
+			pct: pull, min: RELMAP_PULL_MIN, max: RELMAP_PULL_MAX, base: RELMAP_PULL_BASE,
+			now: format("RELMAP.forces.pullNow", { pct: pull }),
+		});
+	}
+
 	/**
 	 * Arm the board with one footer tool (an `ARMED_CLASS` key), or stand it down with null. Arming one
 	 * stands down the other, since both claim a plain press; a line half-picked goes with its tool.
@@ -4956,6 +5318,18 @@ export class RelationshipMapWindow extends RelmapDialog {
 			root.querySelector?.(`[data-relmap-action='${action}']`)?.setAttribute?.("aria-pressed", on ? "true" : "false");
 			board?.classList?.toggle(boardClass, on);
 		}
+		// FORCES IS NOT ARMED, it is a mode beside the others: "Draw lines" can be armed while the web
+		// moves. So its button and its bar are written here, from its own state.
+		const forces = !!this._forces;
+		root.querySelector?.("[data-relmap-action='forces']")?.setAttribute?.("aria-pressed", forces ? "true" : "false");
+		const forceBar = root.querySelector?.(".relmap-forcebar");
+		if (forceBar) forceBar.hidden = !forces;
+		// ⚠ AND A GROUP'S RESIZE CORNERS GO AWAY WHILE IT RUNS (the stylesheet hides them under this class).
+		// A resize is worked out against where the faces stand, which with forces on is this reader's
+		// screen alone, and it writes who is in the group and how far its outline reaches for the whole
+		// table: a shrink on the forces' layout took out of the group people who, on everybody else's
+		// map, were well inside it. `_resizeUnder` refuses one as well, for a press already under way.
+		board?.classList?.toggle("is-forced", forces);
 	}
 
 	/**
@@ -5111,6 +5485,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * @returns {{rect: object, grow: object, staying: string[], leaving: string[]}|null}
 	 */
 	_resizeUnder(id, corner, at, { square = false } = {}) {
+		// NOT WITH FORCES ON: their corners are hidden then, for the reason `_paintTools` gives. Null is
+		// a resize refused, which puts the outline back and writes nothing (`_resizeGroup`).
+		if (this._forces) return null;
 		const state = at ? this._resizeState(id) : null;
 		const shape = state?.shapes.get(id);
 		if (!shape) return null;
@@ -5174,6 +5551,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * `resize` null puts the board back as it is stored, for a resize abandoned or refused.
 	 */
 	_previewResize(id, resize) {
+		// With forces on there is no resize to show (`_resizeUnder`), and the outlines are theirs to draw.
+		if (this._forces) return;
 		const board = this._boardEl();
 		if (!board) return;
 		const preview = this._resizeState(id);
@@ -5550,29 +5929,10 @@ export class RelationshipMapWindow extends RelmapDialog {
 		for (const key of RELMAP_WEIGHTS) {
 			root.style?.setProperty?.(`--relmap-${key}-scale`, String(scales[key]));
 			const pct = weights[key];
-			const step = root.querySelector(`[data-relmap-weight="${key}"][data-relmap-step="0"]`);
-			if (step) {
-				step.textContent = `${pct}%`;
-				// AT THE BASE THERE IS NOWHERE TO GO BACK TO, so the readout stops being a button
-				// and goes on being a readout. `aria-disabled` and not `disabled`: a screen reader
-				// moving through this corner should still meet the number, and a disabled button is
-				// skipped by some of them entirely.
-				step.setAttribute("aria-disabled", String(pct === RELMAP_WEIGHT_BASE));
-				step.setAttribute("aria-label", format("RELMAP.weightNow", {
-					name: localize(`RELMAP.weights.${key}.name`), pct,
-				}));
-			}
-			// THE TWO ARROWS GO DEAD AT THE ENDS rather than pressing to no effect. `readWeight`
-			// holds the value inside the bounds whatever arrives, so this is only ever telling the
-			// reader what that gate is about to do.
-			const dim = (dir, at) => {
-				const btn = root.querySelector(
-					`[data-relmap-weight="${key}"][data-relmap-step="${dir}"]`,
-				);
-				if (btn) btn.disabled = pct === at;
-			};
-			dim("1", RELMAP_WEIGHT_MAX);
-			dim("-1", RELMAP_WEIGHT_MIN);
+			paintDial(root, `[data-relmap-weight="${key}"]`, {
+				pct, min: RELMAP_WEIGHT_MIN, max: RELMAP_WEIGHT_MAX, base: RELMAP_WEIGHT_BASE,
+				now: format("RELMAP.weightNow", { name: localize(`RELMAP.weights.${key}.name`), pct }),
+			});
 		}
 	}
 
@@ -5724,13 +6084,15 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * OFF THE PAINT, like everything else asked about what the reader can see: the box is drawn over
 	 * the portraits on screen, and the graph those were drawn from is `_drawn.graph`. A face walked
 	 * by the arrow keys and not yet written is where the keys put it, which is where the reader sees
-	 * it.
+	 * it. ⚠ AND WITH FORCES ON, where the forces have them: they move the faces frame by frame without a
+	 * repaint, so `_drawn.graph` is where the web was at the last one, and a box drawn round a face
+	 * that had drifted since picked up whoever had drifted into its old spot.
 	 */
 	_nodesIn({ left, top, right, bottom } = {}) {
 		const nodes = this._drawn?.graph?.nodes ?? readGraph(this.boardDoc).nodes;
 		const out = [];
 		for (const [id, node] of Object.entries(nodes)) {
-			const at = this._pendingNudge.get(id) ?? this._landingNudge.get(id) ?? node;
+			const at = this._pendingNudge.get(id) ?? this._landingNudge.get(id) ?? this._forces?.spotOf(id) ?? node;
 			if (at.x >= left && at.x <= right && at.y >= top && at.y <= bottom) out.push(id);
 		}
 		return out;
@@ -6161,6 +6523,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * can be wired up and unheld at the same time. See `_render`.
 	 */
 	_teardown() {
+		this._stopForces({ repaint: false });
 		this._surface?.destroy();
 		this._surface = null;
 		for (const bar of this._bars) bar.destroy();
