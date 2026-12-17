@@ -21,6 +21,7 @@ import { keepDeadChipsCurrent, keepSavedFacesCurrent, sweepStaleFaces } from "./
 import { deathEffectActor } from "./module/relmap/relmap-dead.js";
 import { setChipTextMeasure } from "./module/utils/relmap-geometry.js";
 import { canvasChipMeasure } from "./module/utils/relmap-chip-measure.js";
+import { RELMAP_LAYER, createRelmapCanvasLayer, installSceneBoardHooks } from "./module/scene/RelmapCanvasLayer.js";
 
 /** The templates the window renders, fetched once at init rather than on the first open. */
 const TEMPLATES = [
@@ -86,6 +87,20 @@ Hooks.once("init", () => {
 	Hooks.on("renderDocumentDirectory", (app, element) => {
 		hideRelationshipMapRows(app, element);
 		addOpenMapsButton(app, element, () => openMaps());
+	});
+
+	// A MAP'S BOARD ON A SCENE: the canvas layer that draws it there and takes the map's tools, and the
+	// hooks that keep it live (module/scene/). Registered with core's own layers, in the interface group
+	// beside the tokens; the drawing itself goes under the tokens, in the primary group.
+	CONFIG.Canvas.layers[RELMAP_LAYER] = { layerClass: createRelmapCanvasLayer(), group: "interface" };
+	installSceneBoardHooks();
+	// REDO ON THE SCENE. Core sends Ctrl+Z to the active layer and binds nothing for redo, and it matches
+	// modifiers exactly, so Ctrl+Shift+Z reaches only this. The window keeps its own pair of keys.
+	game.keybindings.register(MODULE_ID, "sceneRedo", {
+		name: "RELMAP.scene.redoKey",
+		hint: "RELMAP.scene.redoKeyHint",
+		editable: [{ key: "KeyZ", modifiers: ["Control", "Shift"] }],
+		onDown: () => canvas?.[RELMAP_LAYER]?.redoKey?.() ?? false,
 	});
 });
 

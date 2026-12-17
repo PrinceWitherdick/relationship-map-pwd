@@ -31,6 +31,9 @@ const foundryGlobals = {
 	fromUuidSync: "readonly",
 	renderTemplate: "readonly",
 	loadTemplates: "readonly",
+	// The canvas's renderer, loaded by core before any module: the Scene's board draws with it
+	// (module/scene/).
+	PIXI: "readonly",
 };
 
 export default [

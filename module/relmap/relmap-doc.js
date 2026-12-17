@@ -41,6 +41,8 @@ import { localize } from "../utils/i18n.js";
 import { clipText } from "../utils/strings.js";
 import { deletionEntry } from "../utils/foundry-compat.js";
 import { moveWithin, insertionIndexIn } from "../utils/list-reorder.js";
+// A cycle, and a safe one: scene-board.js reads this file only inside its functions, never as it loads.
+import { pinScenesToPage } from "../scene/scene-board.js";
 import {
 	RELMAP_FLAG, RELMAP_VERSION, emptyGraph, normalizeChips, normalizeGraph, relmapPath, storableGraph,
 } from "./relmap-store.js";
@@ -296,7 +298,7 @@ export function listMapPages(entry) {
 /** Core's ownership numbers, with the literals behind them. Read through a function rather than
  * held at module scope because this module is loaded by suites where `CONST` is not up yet, and a
  * bare reference there throws a ReferenceError rather than answering. */
-function ownershipLevels() {
+export function ownershipLevels() {
 	return globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS
 		?? { INHERIT: -1, NONE: 0, LIMITED: 1, OBSERVER: 2, OWNER: 3 };
 }
@@ -514,6 +516,12 @@ export async function ensureFirstMapPage(entry) {
 	]);
 	const page = made?.[0] ?? null;
 	if (!page) return null;
+
+	// ⚠ A SCENE PUT ON THE MAP BEFORE THIS names the map and no page, and from here on would find its
+	// board as "the first page" (scene-board.js `convertedPageOf`), which a page added in front later
+	// would take over. Pointed at this page now, while it is certainly the board, where this reader
+	// may change Scenes; the GM catches up the rest. Never in the way of the conversion.
+	await pinScenesToPage(entry, page).catch(() => 0);
 
 	// The graph is on the page now, so the copy on the entry is a second truth waiting to be read
 	// by something that has not heard about pages. Dropped through `deletionEntry`, because a
