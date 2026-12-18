@@ -359,14 +359,47 @@
 	margin-right: 0.5em;
 }
 
-/* The close button (and anything else core puts on the bar), quieter than the title until pointed at. */
+/* The close button (and anything else core puts on the bar), in the title's ink at full strength. Not
+   dimmed: a button drawn quieter than the title read as switched off, Open map and Close above all. */
 .relmap-dialog .window-header :is(.header-control, .header-button) {
 	color: inherit;
-	opacity: 0.75;
 }
 
-.relmap-dialog .window-header :is(.header-control, .header-button):hover {
-	opacity: 1;
+/* EXCEPT MAP TOOLS' FRAME AND TITLE BAR, which are core's, as the map window's are: it is the map's
+   second panel, opened beside it, not a question put to the reader. `revert-layer` hands each property
+   back to core's (layered) rule, so the two windows stay alike whatever theme core draws them in. The
+   content's own ground stays the dialog's; its padding goes, and the 12px is `.relmap-scene-tools`'s
+   (below, with the panel's own rules).
+   ⚠ THE WINDOW'S BACKGROUND GOES BACK TOO, NOT ONLY THE BAR'S. Core's V1 title bar has no ground of its
+   own: the grey is the window's (`.app`, the denim), showing through it. Revert the bar alone and it
+   shows the dialog's page ground instead, light, under core's light title ink. */
+.relmap-dialog.relmap-scene-tools-app.window-app {
+	overflow: revert-layer;
+	border: revert-layer;
+	border-radius: revert-layer;
+	box-shadow: revert-layer;
+}
+
+/* CORE'S DENIM, ON A SOLID GROUND, for the map window and Map tools. Core's `denim075.png` is a dark
+   grey (about rgb 29) at 75% opacity, so a quarter of whatever is behind a window showed through its
+   title bar: the board, through Map tools beside the Scene controls. The grey under it is the one that
+   gives the shade core's bar has over a light backdrop (0.75 × 29 + 0.25 × 185 ≈ 68, #444), now on
+   every backdrop. The path climbs from styles/ out of modules/ to core's ui/, as core's own
+   `../ui/denim075.png` climbs out of css/. */
+:is(.relmap-app, .relmap-dialog.relmap-scene-tools-app).window-app {
+	background: url("../../../ui/denim075.png") repeat, rgb(185 185 185);
+}
+
+.relmap-dialog.relmap-scene-tools-app .window-header {
+	background: revert-layer;
+	border-bottom: revert-layer;
+	color: revert-layer;
+}
+
+.relmap-dialog.relmap-scene-tools-app .window-header .window-title {
+	font-family: revert-layer;
+	font-weight: revert-layer;
+	letter-spacing: revert-layer;
 }
 
 /* THE GROUND, in both themes. Heavier than the dark-theme frame above (`:where()`, zero) and than
@@ -5074,11 +5107,16 @@ textarea.relmap-tiebar-words:disabled,
    change the board. Every button in it is one of the footer's (`.relmap-heft-*`, `.relmap-tool`,
    `.relmap-add`, `.relmap-history`), with the geometry and centring measured there; what is set here is
    only where they stand. */
+/* ⚠ 12PX FROM THE FRAME, ALL ROUND, and this alone: core pads a V1 content well by 8px of its own, which
+   on top of this left about 20px, so that goes. */
+.relmap-scene-tools-app .window-content {
+	padding: 0;
+}
 .relmap-scene-tools {
 	display: flex;
 	flex-direction: column;
 	gap: 1.1em;
-	padding: 0.9em;
+	padding: 12px;
 }
 .relmap-scene-tools-part {
 	display: flex;

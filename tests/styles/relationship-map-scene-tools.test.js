@@ -81,3 +81,54 @@ describe("the Map tools window's rows", () => {
 		expect(TEMPLATE).toMatch(/<label class="relmap-foot-check"/);
 	});
 });
+
+describe("the Map tools window's margin", () => {
+	it("is 12px from the frame, with core's own content padding taken off", () => {
+		expect(declared(declarations(CSS, ".relmap-scene-tools-app .window-content"), "padding")).toBe("0");
+		expect(declared(declarations(CSS, ".relmap-scene-tools"), "padding")).toBe("12px");
+	});
+});
+
+describe("the Map tools title bar", () => {
+	it("shows every window's title-bar buttons at full strength, never dimmed", () => {
+		const bar = declarations(CSS, ".relmap-dialog .window-header :is(.header-control, .header-button)");
+		expect(declared(bar, "opacity")).toBeNull();
+		expect(CSS).not.toMatch(/\.window-header[^{]*header-(?:button|control)[^{]*\{[^}]*opacity/);
+	});
+
+	it("is core's grey bar, as the map window's is, not the dialogs' slate one", () => {
+		// The grey is the WINDOW's ground showing through core's bar, so the window's goes back as well.
+		const frame = declarations(CSS, ".relmap-dialog.relmap-scene-tools-app.window-app");
+		for (const prop of ["overflow", "border", "border-radius", "box-shadow"]) {
+			expect(declared(frame, prop)).toBe("revert-layer");
+		}
+		// Core's denim, on a solid ground so nothing behind shows through, for both windows alike.
+		const ground = declared(declarations(CSS, ":is(.relmap-app, .relmap-dialog.relmap-scene-tools-app).window-app"), "background");
+		expect(ground).toMatch(/url\("\.\.\/\.\.\/\.\.\/ui\/denim075\.png"\) repeat, rgb\(/);
+		const bar = declarations(CSS, ".relmap-dialog.relmap-scene-tools-app .window-header");
+		for (const prop of ["background", "border-bottom", "color"]) expect(declared(bar, prop)).toBe("revert-layer");
+		const title = declarations(CSS, ".relmap-dialog.relmap-scene-tools-app .window-header .window-title");
+		for (const prop of ["font-family", "font-weight", "letter-spacing"]) expect(declared(title, prop)).toBe("revert-layer");
+	});
+
+	// CENTRED AS CORE CENTRES IT. Measured 2026-12-17 in headless Chromium, core's V1 app-window markup
+	// under core's foundry2.css (v13 and v14, both themes) and this file, at 1x, 1.25x and 1.5x: Open
+	// map's and Close's icons level with their words, and every label's capitals 0.5px above the bar's
+	// middle, as on core's own windows (a 2px nudge was caught). That holds while this file moves
+	// nothing on the bar, so nothing that places a line may be written here, or only handed back.
+	it("leaves where the title and buttons sit to core", () => {
+		const PLACING = ["padding", "padding-top", "padding-bottom", "margin", "margin-top", "margin-bottom",
+			"height", "min-height", "line-height", "font-size", "top", "bottom", "transform", "translate",
+			"align-items", "align-self", "vertical-align", "display", "text-box", "text-box-trim"];
+		for (const selector of [
+			".relmap-dialog .window-header",
+			".relmap-dialog .window-header .window-title",
+			".relmap-dialog .window-header :is(.header-control, .header-button)",
+			".relmap-dialog.relmap-scene-tools-app .window-header",
+			".relmap-dialog.relmap-scene-tools-app .window-header .window-title",
+		]) {
+			const said = declarations(CSS, selector);
+			for (const prop of PLACING) expect([null, "revert-layer"], `${selector} { ${prop} }`).toContain(declared(said, prop));
+		}
+	});
+});
