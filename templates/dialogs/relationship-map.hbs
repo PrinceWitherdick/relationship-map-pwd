@@ -791,7 +791,7 @@
       </div>
     </div>
 
-    {{!-- FORCES, WHILE IT IS ON: how hard the lines pull, and the two ways out of it. Pinned to the
+    {{!-- ARRANGE, WHILE IT IS ON: how hard the lines pull, and the two ways out of it. Pinned to the
           view's top-right corner rather than to anything on the board, because it is about the whole
           web, and up there it is never under the people moving.
 
@@ -946,7 +946,7 @@
 
           ⚠ NO "TIDY UP". Where somebody is standing on a board is only ever where somebody put
           them: a tool that laid the whole board out again would throw away, in one press, an
-          arrangement a table built up over a campaign. FORCES is the one way to have the board
+          arrangement a table built up over a campaign. ARRANGE is the one way to have the board
           laid out for you, and it keeps to that: it moves people on one reader's screen only,
           and nothing is written until they press Keep, as one step they can undo. --}}
     {{#if canEdit}}
@@ -1013,7 +1013,7 @@
         <span>{{this.lineLabel}}</span>
       </button>
 
-      {{!-- FORCES: the board laid out live by its own lines, on this reader's screen until they press
+      {{!-- ARRANGE: the board laid out live by its own lines, on this reader's screen until they press
             Keep in the bar it raises over the board. Pressed again, it stops and puts everybody back.
             `aria-pressed` is written by `_paintTools`. --}}
       <button type="button" class="relmap-tool relmap-forcestool"

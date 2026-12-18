@@ -39,8 +39,8 @@ export function registerSettings({ onHighContrast = null } = {}) {
 		default: {},
 	});
 
-	// How hard the lines pull their people together while this client has Forces on, as a whole
-	// percentage. The reader's own, like the weights: Forces moves nothing for anybody else until Kept.
+	// How hard the lines pull their people together while this client has Arrange on, as a whole
+	// percentage. The reader's own, like the weights: Arrange moves nothing for anybody else until Kept.
 	// See relmap/relmap-forces.js.
 	game.settings.register(MODULE_ID, "forcePull", {
 		scope: "client",

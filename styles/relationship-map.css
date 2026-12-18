@@ -1795,7 +1795,7 @@ THE WINDOW'S FIRST ROW, and it reads as its own stratum rather than as chrome: w
 }
 
 .relmap-gripset.is-picked .relmap-group-grip { display: inline; }
-/* None while Forces runs: a resize there would be worked out on this reader's layout alone and written
+/* None while Arrange runs: a resize there would be worked out on this reader's layout alone and written
    for everybody (RelationshipMapWindow.js `_paintTools`). */
 .relmap.is-forced .relmap-gripset.is-picked .relmap-group-grip { display: none; }
 .relmap-group-grip.is-nw,
@@ -3105,7 +3105,7 @@ button.relmap-subtitle:focus-visible {
 .relmap-groupbar[hidden],
 .relmap-personbar[hidden] { display: none; }
 
-/* FORCES' BAR: the Pull dial, Put back and Keep, up while Forces is on.
+/* ARRANGE'S BAR: the Pull dial, Put back and Keep, up while Arrange is on.
 
    DRESSED AS THE OTHER BARS ARE (panel, rule, radius, shadow), and unlike them it is not placed by
    script: it belongs to no one thing on the board, so it stands in the view's top-right corner, over
@@ -3137,6 +3137,13 @@ button.relmap-subtitle:focus-visible {
 /* ⚠ CORE'S BUTTON MARGIN OFF the bar's own entries (`body.game .app button`, `margin: 0 1px`): the
    bar spaces them with its `gap`, and a pixel more beside each button is spacing it knows nothing of. */
 .relmap-forcebar > button { margin: 0; }
+
+/* ⚠ THE DIAL AS TALL AS PUT BACK AND KEEP (user, 2026-12-17). Left to its contents the dial's box is
+   the 1.35em of its arrows, a step shorter than the two buttons beside it, and the three read as
+   things of different kinds. Stretched to the row's height instead -- which is the buttons' height,
+   the tallest thing on it -- and the dial's own `align-items: center` keeps the magnet, word, arrows
+   and number on the same centre line as before. */
+.relmap-forcebar-pull { align-self: stretch; }
 
 /* The dial's own word, which the footer's dials do without: those are three of a kind on a line, and
    this is one dial alone on a bar, where a magnet by itself would not say what it pulls.
