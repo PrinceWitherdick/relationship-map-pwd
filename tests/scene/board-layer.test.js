@@ -926,6 +926,30 @@ describe("Arrange on a board's Scene", () => {
 		}
 	});
 
+	// ⚠ CORE DEACTIVATES THE LAYER BEFORE `canvasTearDown` (Canvas#tearDown), under `canvas.loading`.
+	it("is put back without a word when core tears the canvas down, and told when the reader leaves the tools", () => {
+		fakeCanvas();
+		const Layer = createRelmapCanvasLayer();
+		const layer = new Layer();
+		layer._showForces = vi.fn();
+		layer.refresh = vi.fn();
+		globalThis.ui = { notifications: { info: vi.fn() } };
+		try {
+			layer._forces = { stop: vi.fn() };
+			globalThis.canvas.loading = true;
+			layer._deactivate();
+			expect(layer._forces).toBeNull();
+			expect(globalThis.ui.notifications.info).not.toHaveBeenCalled();
+
+			layer._forces = { stop: vi.fn() };
+			globalThis.canvas.loading = false;
+			layer._deactivate();
+			expect(globalThis.ui.notifications.info).toHaveBeenCalledTimes(1);
+		} finally {
+			delete globalThis.ui;
+		}
+	});
+
 	it("takes nobody's corner while it runs: a resize is worked out on where the faces stand", () => {
 		fakeCanvas();
 		const Layer = createRelmapCanvasLayer();
