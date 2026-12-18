@@ -472,7 +472,7 @@
       "show": "Show on a Scene",
       "cannotMake": "This board is not on a Scene yet, and only someone who may make Scenes can put it on one.",
       "control": "Relationship map",
-      "arrange": "Move and edit. Drag a portrait, or the name under it, to move them; double-click a portrait for the sheet. Click a line, a group, or the name under a portrait to change it; drag a group's corners to resize it. Drop an actor from the sidebar to put them on the map.",
+      "arrange": "Move and edit. Drag a portrait, or the name under it, to move them; double-click a portrait for the sheet. Drag the link handle on a portrait's corner to another portrait to draw a line, or click it to choose who; Alt-drag a portrait does the same. Click a line, a group, or the name under a portrait to change it; drag a group's corners to resize it. Drop an actor from the sidebar to put them on the map.",
       "lines": "Draw lines: drag from one portrait to another, or click one and then the other.",
       "group": "Group: drag a box round some people to put them in a new group.",
       "boards": "Boards of this map",

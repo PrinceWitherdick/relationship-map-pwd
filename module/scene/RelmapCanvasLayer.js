@@ -63,6 +63,11 @@ const TOOLS = Object.freeze({
 /** How far off a line's stroke or a group's outline a press may land and still take hold of it, in screen pixels. */
 const REACH_PX = 6;
 
+/** Whether Alt was held for a press core hands the layer: a PIXI pointer event, or the browser's under it. */
+function altHeld(event) {
+	return !!(event?.altKey ?? event?.nativeEvent?.altKey ?? event?.data?.originalEvent?.altKey);
+}
+
 /** Whether this reader has turned the captions off on Scenes. Their own, for this session. */
 let captionsHidden = false;
 
@@ -94,14 +99,14 @@ export function createRelmapCanvasLayer() {
 					order: 2,
 					title: "RELMAP.scene.lines",
 					icon: "fa-solid fa-bezier-curve",
-					onChange: () => canvas[RELMAP_LAYER]?.clearAim(),
+					onChange: () => canvas[RELMAP_LAYER]?.toolChanged(),
 				},
 				[TOOLS.group]: {
 					name: TOOLS.group,
 					order: 3,
 					title: "RELMAP.scene.group",
 					icon: "fa-regular fa-object-group",
-					onChange: () => canvas[RELMAP_LAYER]?.clearAim(),
+					onChange: () => canvas[RELMAP_LAYER]?.toolChanged(),
 				},
 				// ARRANGE, as the window's: a switch beside the tools rather than one of them, so the hand,
 				// "Draw lines" and "Group" all go on working while the web moves.
@@ -128,7 +133,7 @@ export function createRelmapCanvasLayer() {
 						order: 1,
 						title: "RELMAP.scene.arrange",
 						icon: "fa-solid fa-hand",
-						onChange: () => canvas[RELMAP_LAYER]?.clearAim(),
+						onChange: () => canvas[RELMAP_LAYER]?.toolChanged(),
 					},
 					...drawing,
 					[TOOLS.captions]: {
@@ -586,14 +591,51 @@ export function createRelmapCanvasLayer() {
 			return this.graphics?.groupNameAt(at) ?? outlineNear(this.plan, at, this._reach());
 		}
 
-		/** Hover: light the web of whoever is under the pointer, and say what a press there would do. */
+		/**
+		 * Hover: light the web of whoever is under the pointer, hang the link handle on their face, and say
+		 * what a press there would do. The handle is part of the person, as it is in the window: resting
+		 * on it keeps their web lit and the handle up, though it hangs off the face.
+		 */
 		onPointerMove(point) {
 			if (!this.active || !this.graphics || this._drag) return;
-			const node = this.personAt(point);
+			const handle = this._handleAt(point);
+			const node = handle ? null : this.personAt(point);
 			// With a face picked to draw from, the line follows the pointer to wherever the next click goes.
 			if (this._aim) this._paintAim(point);
-			this.graphics.setLit(node?.id ?? (this._aim || null));
-			this.cursor = this._cursorAt(point, node);
+			this.graphics.setLit(handle ?? node?.id ?? (this._aim || null));
+			this.graphics.setHandle?.(this._handles() ? (handle ?? node?.id ?? null) : null);
+			this.cursor = handle ? "pointer" : this._cursorAt(point, node);
+		}
+
+		/**
+		 * Whether a face wears the link handle on hover: with the hand, for a reader who may draw lines.
+		 * "Draw lines" makes every face a handle already, and "Group" draws boxes.
+		 */
+		_handles() {
+			return this.canEdit && game.activeTool === TOOLS.arrange;
+		}
+
+		/** Whose link handle, as hung now, is under a canvas point, or null. */
+		_handleAt(point) {
+			if (!this.frame || !this._handles()) return null;
+			return this.graphics?.handleAt?.(toBoard(point, this.frame)) ?? null;
+		}
+
+		/**
+		 * Who a press here would draw a line out of with the hand, or null: the person whose handle it is
+		 * on, or whose face it is on with Alt held, as in the window.
+		 */
+		_linkFromAt(point, event) {
+			const handle = this._handleAt(point);
+			if (handle) return this.plan?.nodes.find(node => node.id === handle) ?? null;
+			if (!this._handles() || !altHeld(event)) return null;
+			return this.personAt(point, "face");
+		}
+
+		/** The hand, "Draw lines" or "Group" picked: no half-drawn line, and no handle left hanging. */
+		toolChanged() {
+			this.clearAim();
+			this.graphics?.setHandle?.(null);
 		}
 
 		/** What a press at this point would do, as a cursor. */
@@ -610,7 +652,7 @@ export function createRelmapCanvasLayer() {
 
 		_deactivate() {
 			this.graphics?.setLit(null);
-			this.clearAim();
+			this.toolChanged();
 			// The bars are the map's tools as much as the hand is: picking Tokens puts them down, and the
 			// boards' strip with them. ⚠ AND ARRANGE IS PUT BACK: it lives in these controls, and a layout
 			// left moving under Tokens would have nothing on screen to Keep it or stop it with.
@@ -665,6 +707,9 @@ export function createRelmapCanvasLayer() {
 			this._release = null;
 			if (!this.plan || !this.canEdit) return;
 			if (game.activeTool === TOOLS.lines) { this._clickLine(point); return; }
+			// THE HANDLE CLICKED rather than dragged out of: who to draw a line to, asked, as in the window.
+			const handle = this._handleAt(point);
+			if (handle) { this._onRelease(() => this._linkFrom(handle)); return; }
 			if (this.personAt(point, "face")) return;
 			const plate = this.personAt(point, "plate");
 			if (plate) { this._onRelease(() => this._bars().openPerson(plate.id)); return; }
@@ -725,6 +770,36 @@ export function createRelmapCanvasLayer() {
 			return written;
 		}
 
+		/**
+		 * A person's link handle clicked: ask who to draw a line to, out of everybody else on the board,
+		 * and draw it. The window's `_linkFrom`. An answer given after the Scene has moved on to another
+		 * board is dropped, and the reader told, rather than written onto a board nobody chose.
+		 */
+		async _linkFrom(id) {
+			const doc = this.board?.doc;
+			if (!doc || !this.canEdit) return false;
+			const graph = readGraph(doc);
+			const nodes = graph?.nodes ?? {};
+			if (!nodes[id]) return false;
+			const others = Object.keys(nodes).filter(other => other !== id)
+				.map(other => ({ id: other, ...personOnBoard(nodes[other]) }))
+				// By name, then by id, as the window's chooser is.
+				.sort((a, b) => (a.name === b.name ? (a.id < b.id ? -1 : 1) : a.name < b.name ? -1 : 1));
+			if (!others.length) {
+				ui.notifications?.info?.(localize("RELMAP.nobodyToLink"));
+				return false;
+			}
+			// Loaded when asked: the chooser is a window class, built against core's applications.
+			const { pickPersonToLink } = await import("../dialogs/RelationshipLinkDialog.js");
+			const to = await pickPersonToLink({ from: personOnBoard(nodes[id]).name, options: others });
+			if (!to) return false;
+			if (this.board?.doc !== doc) {
+				ui.notifications?.info?.(localize("RELMAP.boardMoved"));
+				return false;
+			}
+			return this._link(id, to);
+		}
+
 		/** A box drawn with "Group": whoever's face is inside it becomes a new group, named in its bar. */
 		async _group(box) {
 			const doc = this.board?.doc;
@@ -759,7 +834,7 @@ export function createRelmapCanvasLayer() {
 			if (!this.canEdit || !this.plan) return false;
 			const point = this._pointOf(event);
 			switch (game.activeTool) {
-				case TOOLS.arrange: return !!this._gripAt(point) || !!this.personAt(point);
+				case TOOLS.arrange: return !!this._linkFromAt(point, event) || !!this._gripAt(point) || !!this.personAt(point);
 				case TOOLS.lines: return !!this.personAt(point, "face");
 				case TOOLS.group: return true;
 				default: return false;
@@ -770,8 +845,13 @@ export function createRelmapCanvasLayer() {
 			// A press that became a drag is not a click: no bar on the way up.
 			this._release = null;
 			const origin = this._pointOf(event);
-			if (game.activeTool === TOOLS.lines) { this._startBand(origin); return; }
+			// With the hand: a line out of the handle, or out of a face with Alt held, before a move. Asked
+			// before the handle comes down, which it does for every drag: it hangs on a face at rest.
+			const linkFrom = this._linkFromAt(origin, event);
+			this.graphics?.setHandle?.(null);
+			if (game.activeTool === TOOLS.lines) { this._startBand(this.personAt(origin, "face")); return; }
 			if (game.activeTool === TOOLS.group) { this._startBox(origin); return; }
+			if (linkFrom) { this._startBand(linkFrom); return; }
 			if (this._startResize(origin)) return;
 			const node = this.personAt(origin);
 			if (!node || !this.canEdit) return;
@@ -804,9 +884,8 @@ export function createRelmapCanvasLayer() {
 			this.cursor = "grabbing";
 		}
 
-		/** A line dragged out of a face, with "Draw lines". */
-		_startBand(origin) {
-			const node = this.personAt(origin, "face");
+		/** A line dragged out of a face: with "Draw lines", or with the hand out of a handle or on Alt. */
+		_startBand(node) {
 			if (!node) return;
 			this.clearAim();
 			this._drag = { kind: "band", id: node.id, to: null };
