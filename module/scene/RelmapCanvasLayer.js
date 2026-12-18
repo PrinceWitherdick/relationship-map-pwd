@@ -39,9 +39,10 @@ import { fontString, readBoardStyle, styleKey } from "./board-style.js";
 import { actsForDocument, isActingPrimaryGM } from "../utils/primary-gm.js";
 import { deletionTarget } from "../utils/foundry-compat.js";
 import {
-	SCENE_BOARD_FLAG, boardForScene, sameFrame, sceneBoardOf, sceneHasBackground, sheetFrame, showBoardOnScene, syncScenes,
-	toBoard,
+	SCENE_BOARD_FLAG, boardForScene, followTheBoard, grownSceneSize, sameFrame, sceneBoardOf, sceneHasBackground, sheetFrame, showBoardOnScene,
+	syncScenes, toBoard,
 } from "./scene-board.js";
+import { confirmDialog } from "../utils/reader-asks.js";
 
 /** The layer's name on the canvas (`canvas.relmap`), and its control's in the Scene controls. */
 export const RELMAP_LAYER = "relmap";
@@ -58,6 +59,7 @@ const SYNC_DEBOUNCE_MS = 50;
  */
 const TOOLS = Object.freeze({
 	arrange: "arrange", lines: "lines", group: "group", forces: "forces", captions: "captions", window: "window",
+	grow: "grow",
 });
 
 /** How far off a line's stroke or a group's outline a press may land and still take hold of it, in screen pixels. */
@@ -93,6 +95,20 @@ export function createRelmapCanvasLayer() {
 			// built: a gesture asks again, since who may edit can change under an open Scene.
 			const board = boardForScene(globalThis.canvas?.scene);
 			const editor = !!board?.doc && canEditRelationshipMap(board.doc);
+			// GROW SCENE TO FIT, for whoever may change the Scene itself (the GM, all but always): a board
+			// drawn smaller than full size, for a cast that has grown or somebody stood far off the sheet,
+			// is brought back to it by growing the Scene, once, when somebody asks (`growSceneToFit`).
+			const scene = globalThis.canvas?.scene;
+			const grow = scene?.canUserModify?.(globalThis.game?.user, "update") ? {
+				[TOOLS.grow]: {
+					name: TOOLS.grow,
+					order: 8,
+					title: "RELMAP.scene.grow",
+					icon: "fa-solid fa-maximize",
+					button: true,
+					onChange: () => canvas[RELMAP_LAYER]?.growSceneToFit(),
+				},
+			} : {};
 			const drawing = editor ? {
 				[TOOLS.lines]: {
 					name: TOOLS.lines,
@@ -153,6 +169,7 @@ export function createRelmapCanvasLayer() {
 						button: true,
 						onChange: () => canvas[RELMAP_LAYER]?.openWindow(),
 					},
+					...grow,
 				},
 				activeTool: TOOLS.arrange,
 			};
@@ -535,6 +552,58 @@ export function createRelmapCanvasLayer() {
 		setCaptionsShown(shown) {
 			captionsHidden = !shown;
 			this.graphics?.setCaptionsHidden(captionsHidden);
+		}
+
+		/**
+		 * Grow this Scene until its board is drawn full size again (`grownSceneSize`), after asking: a
+		 * Scene update redraws the canvas for everybody on it, which is why the board never does this
+		 * by itself. The tokens, walls, drawings and notes go along with the board in the same update
+		 * (`followTheBoard`, which says why not core's `autoReposition`).
+		 *
+		 * Measured off what THIS reader has drawn: the names' reach follows their own size dial, so a
+		 * GM with big names is given a little more room than one with small ones.
+		 */
+		async growSceneToFit() {
+			const scene = canvas.scene;
+			if (!scene || !this.plan || !this.graphics || !this.frame) {
+				ui.notifications?.info?.(localize("RELMAP.scene.noBoard"));
+				return;
+			}
+			if (!scene.canUserModify?.(game.user, "update")) {
+				ui.notifications?.warn?.(localize("RELMAP.scene.growNotAllowed"));
+				return;
+			}
+			const was = { width: scene.width, height: scene.height };
+			const dimensionsOf = (width, height) => {
+				const copy = scene.clone();
+				copy.updateSource({ width, height });
+				return copy.getDimensions();
+			};
+			const size = grownSceneSize(was, this.plan.board, this.graphics.extent(), dimensionsOf);
+			if (!size) {
+				ui.notifications?.info?.(localize("RELMAP.scene.growNone"));
+				return;
+			}
+			const go = await confirmDialog({
+				title: localize("RELMAP.scene.growTitle"),
+				body: format("RELMAP.scene.growAsk", {
+					from: `${scene.width} × ${scene.height}`, to: `${size.width} × ${size.height}`,
+				}),
+				confirm: localize("RELMAP.scene.growGo"),
+				cancel: localize("RELMAP.scene.growKeep"),
+				icon: "fa-solid fa-maximize",
+			});
+			// Somebody may have gone to another Scene, or resized this one, while the question was up.
+			if (!go || canvas.scene !== scene || scene.width !== was.width || scene.height !== was.height) return;
+			// Measured again now: the board may have been changed while the question was up.
+			const from = sheetFrame(canvas.dimensions, this.plan.board, this.graphics.extent());
+			const to = sheetFrame(dimensionsOf(size.width, size.height), this.plan.board, this.graphics.extent());
+			try {
+				await scene.update({ ...size, ...followTheBoard(scene, from, to) });
+			} catch (err) {
+				console.warn("Relationship Map | could not grow the Scene", err);
+				ui.notifications?.warn?.(localize("RELMAP.scene.growFailed"));
+			}
 		}
 
 		/** The board this Scene shows, in the map's window, at that board. */

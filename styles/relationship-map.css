@@ -4600,7 +4600,10 @@ textarea.relmap-tiebar-words:disabled,
    words of New person, the confirm and Cancel all stood 1.6-1.9px high (ink, Foundry 14, 1x to
    1.5x). The button is a flex box, so the word is a flex item the trim reaches; the padding puts back
    the height the trim took off, so no button changes size. */
+/* And the yes-or-no questions' (utils/reader-asks.js `confirmDialog`: Grow Scene to fit, the deletes),
+   whose words stood 1.3px high in core's flex buttons at 1x, 1.25x and 1.5x. */
 @supports (text-box: trim-both cap alphabetic) {
+	.relmap-confirm-dialog .form-footer button > span,
 	.relmap-rail-nav button > span {
 		text-box: trim-both cap alphabetic;
 		padding-block: calc((1lh - 1cap) / 2);

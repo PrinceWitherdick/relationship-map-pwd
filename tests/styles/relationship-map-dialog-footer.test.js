@@ -25,10 +25,12 @@ function declared(selector, property) {
 
 // THE CHOOSER'S FOOTER WORDS (New person, the confirm, Cancel) are trimmed to their capitals: centring
 // their line box left them 1.6-1.9px high in Signika (ink, live Foundry 14, 1x to 1.5x), and with the
-// trim 0.2-1.0px. The padding has to come with the trim, or every footer button shrinks.
-describe("the people chooser's footer words", () => {
+// trim 0.2-1.0px. The padding has to come with the trim, or every footer button shrinks. The
+// yes-or-no questions' words (`confirmDialog`: Grow Scene to fit, the deletes) are trimmed with them:
+// 1.3px high untrimmed, 0.5px trimmed (audit, live Foundry 14, 1x to 1.5x).
+describe("the people chooser's and the yes-or-no questions' footer words", () => {
 	it("are trimmed to their capitals, with the height padded back, behind @supports", () => {
-		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-rail-nav button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
+		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-confirm-dialog \.form-footer button > span,\s*\.relmap-rail-nav button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
 	});
 });
 

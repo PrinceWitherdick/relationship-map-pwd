@@ -487,7 +487,15 @@
       "noCanvas": "The game canvas is turned off on this computer (Disable Game Canvas, in Foundry's settings), so a board cannot be shown on a Scene here.",
       "showFailed": "This board could not be shown on a Scene. Try again, or ask your GM to check the Scene.",
       "redoKey": "Redo on a map's Scene",
-      "redoKeyHint": "On a Scene showing a relationship map, with the map's tools picked: do again what Ctrl+Z took back."
+      "redoKeyHint": "On a Scene showing a relationship map, with the map's tools picked: do again what Ctrl+Z took back.",
+      "grow": "Grow Scene to fit: make this Scene bigger so the map is drawn full size again, with everyone on it",
+      "growTitle": "Grow Scene to fit",
+      "growAsk": "This map is drawn smaller than full size, because more people have joined it or someone stands far off it. Grow this Scene from {from} to {to} pixels so it is full size again? Tokens, walls, drawings and notes move with the map. The Scene is redrawn for everyone on it.",
+      "growGo": "Grow the Scene",
+      "growKeep": "Leave it",
+      "growNone": "A bigger Scene would not draw this map any bigger: it is already as big as it gets here.",
+      "growNotAllowed": "Only someone who may change this Scene can grow it.",
+      "growFailed": "The Scene could not be grown. Try again, or change its size in its settings."
     },
     "settings": {
       "highContrast": {
