@@ -45,10 +45,14 @@ export class PersonPickerDialog extends RelmapDialog {
 	 * @param {boolean} [p.multiple]   take more than one answer; settles on an array of ids.
 	 * @param {Function|null} [p.formatManyLabel]  `(count) => string`, what the button says once
 	 *                                 several are picked. Only reached when `multiple`.
+	 * @param {{label: string, icon?: string, hint?: string}|null} [p.aside]  a second way out of
+	 *                                 the question, at the far end of the footer from the confirm:
+	 *                                 "New person" on "who goes on the map". Pressed, the window
+	 *                                 settles on `PICKED_ASIDE` rather than on anybody.
 	 */
 	constructor({
 		title = "", groups = [], buttonLabel = "", formatLabel = null, icon = "", hint = "",
-		multiple = false, formatManyLabel = null,
+		multiple = false, formatManyLabel = null, aside = null,
 	} = {}, options = {}) {
 		// The title arrives as text rather than as a key (each caller phrases its own question, and
 		// some of them put a name in it). AppV1 runs `this.options.title` through `localize`, which
@@ -62,6 +66,7 @@ export class PersonPickerDialog extends RelmapDialog {
 		this._multiple = !!multiple;
 		this._icon = icon || "fa-check";
 		this._hint = hint;
+		this._aside = aside?.label ? aside : null;
 		// Which list is showing. Switched in the DOM and never by re-rendering, so a typed filter
 		// and a pick already made survive moving between lists.
 		this._group = groups[0]?.key ?? "";
@@ -109,6 +114,11 @@ export class PersonPickerDialog extends RelmapDialog {
 			chooseLabel: this._buttonLabel,
 			chooseIcon: this._icon,
 			cancelLabel: localize("RELMAP.people.cancel"),
+			aside: this._aside ? {
+				label: this._aside.label,
+				icon: this._aside.icon || "fa-plus",
+				hint: this._aside.hint || this._aside.label,
+			} : null,
 			groups: this._groups.map(group => ({
 				key: group.key,
 				label: group.label,
@@ -408,6 +418,7 @@ export class PersonPickerDialog extends RelmapDialog {
 	}
 
 	_onButton(action, root) {
+		if (action === "aside") return this._aside ? this._resolveWith(PICKED_ASIDE) : undefined;
 		if (action !== "choose") return this._resolveWith(null);
 		return this._choose(root);
 	}
@@ -421,6 +432,12 @@ export class PersonPickerDialog extends RelmapDialog {
 }
 
 /**
+ * What a picker settles on when its `aside` button was pressed rather than anybody picked. One frozen
+ * object, compared by identity, so it can never be mistaken for an id or an array of them.
+ */
+export const PICKED_ASIDE = Object.freeze({ aside: true });
+
+/**
  * Ask which person, off a rail of lists.
  *
  * Resolves to the chosen id — or, when `multiple`, to an ARRAY of them in list order — and to null
@@ -428,11 +445,12 @@ export class PersonPickerDialog extends RelmapDialog {
  * RelmapDialog), so a caller is never left awaiting. Null and not an empty array on either
  * question: "never mind" is a thing a caller may want to tell apart from an answer, and a window
  * that cannot be confirmed with nobody ticked will never hand one back. A call with nobody to offer
- * resolves to null rather than opening an empty window.
+ * resolves to null rather than opening an empty window. With an `aside` button, pressing it
+ * resolves to `PICKED_ASIDE`.
  */
 export function pickPerson({
 	title = "", groups = [], buttonLabel = "", formatLabel = null, icon = "", hint = "",
-	multiple = false, formatManyLabel = null,
+	multiple = false, formatManyLabel = null, aside = null,
 } = {}) {
 	if (!groups.some(group => group.people?.length)) return Promise.resolve(null);
 	// ⚠ ITS OWN WINDOW ID EVERY TIME. AppV1 finds a window's frame by its id, so two pickers sharing the
@@ -441,7 +459,7 @@ export function pickPerson({
 	// -- people meant for one map landing on another. Two are easy to have up at once: "Add someone" and
 	// a portrait's link handle, or the same button on two open maps.
 	return new PersonPickerDialog({
-		title, groups, buttonLabel, formatLabel, icon, hint, multiple, formatManyLabel,
+		title, groups, buttonLabel, formatLabel, icon, hint, multiple, formatManyLabel, aside,
 	}, { id: `relmap-person-picker-${++pickersOpened}` }).promise();
 }
 

@@ -20,7 +20,7 @@ It works with any game system.
 - **Arrange.** Press **Arrange** and the lines pull the people they join together until the map settles into a layout of its own. It moves people on your screen only, and you can drag anyone while it runs. A **Pull** dial sets how hard each line pulls; **Keep** saves the new layout for everyone as one undo step, and **Put back** returns everyone to where they were.
 - **Labels under a name.** Give someone a short label under their name, such as *Iron Knight* or *Deceased*. A label belongs to that person on that map only, so the same character can be *Squire* on one map and *Deceased* on another. It can run to three lines, and the name, label and chips can stand below, above, left or right of the portrait.
 - **Tag chips.** Put small coloured tags under someone's name, such as *Noble* or *Outcast*, each with an optional icon: a built-in one, or an image of your own such as a clan's sigil, drawn in the chip's colour. A chip made on one map can be worn on any other. A built-in **Dead** chip follows Foundry's own Dead status, going on and off by itself as people die and come back.
-- **New person.** Make a new actor with Foundry's own Create Actor dialog and put them straight on the map.
+- **New person.** Make a new actor with Foundry's own Create Actor dialog and put them straight on the map: press **New person** at the foot of the **Add someone** window.
 - **Undo and redo** for your own changes on a map (Ctrl+Z, Ctrl+Shift+Z), never anybody else's.
 - **Drawn for your eyes.** Four dials under the map make names, words, lines and arrowheads bigger or smaller for you alone, and a checkbox hides the captions. A client setting draws every map in high contrast, with a dash pattern per colour so colour is never the only thing telling two lines apart.
 - **Light and dark.** Follows Foundry's own light or dark setting for application windows.
@@ -59,11 +59,11 @@ Then enable **Relationship Map - by PWD** in your world's module settings.
 | See and draw on a map the GM has shown | Yes | Yes | Yes |
 | Add, rename, reorder and delete maps in a collection | Yes | Yes | Yes |
 | Make a new collection | No | Yes | Yes |
-| Make a new actor with **New person** | If allowed | If allowed | Yes |
+| Make a new actor with **New person** (in **Add someone**) | If allowed | If allowed | Yes |
 | Hide or show a map | No | No | Yes |
 | Delete a whole collection | No | No | Yes |
 
-**New person** follows Foundry's own **Create New Actors** permission, so players see it only where the GM has given their role that permission. An actor a player makes this way can be seen by everyone at the table; one the GM makes stays hidden, like any new actor.
+**New person** follows Foundry's own **Create New Actors** permission, so players see it in the **Add someone** window only where the GM has given their role that permission. An actor a player makes this way can be seen by everyone at the table; one the GM makes stays hidden, like any new actor.
 
 Collections are ordinary journal entries owned by everyone at the table, which is what lets every player draw on their maps. Hidden maps are hidden from view, not encrypted: like anything hidden in Foundry, a determined player with the browser console can still read them.
 

@@ -23,6 +23,15 @@ function declared(selector, property) {
 	return found.length ? found[found.length - 1][1].trim().replace(/\s+/g, " ") : null;
 }
 
+// THE CHOOSER'S FOOTER WORDS (New person, the confirm, Cancel) are trimmed to their capitals: centring
+// their line box left them 1.6-1.9px high in Signika (ink, live Foundry 14, 1x to 1.5x), and with the
+// trim 0.2-1.0px. The padding has to come with the trim, or every footer button shrinks.
+describe("the people chooser's footer words", () => {
+	it("are trimmed to their capitals, with the height padded back, behind @supports", () => {
+		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-rail-nav button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
+	});
+});
+
 describe("dialog footer buttons", () => {
 	for (const selector of [".relmap-dialog .form-footer button", ".relmap-rail-nav button"]) {
 		it(`take their height from their padding: ${selector}`, () => {

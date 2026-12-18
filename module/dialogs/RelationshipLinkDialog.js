@@ -19,7 +19,7 @@ import { format, localize } from "../utils/i18n.js";
  */
 export function pickPersonOnMap({
 	options = [], title = "", buttonLabel = "", formatLabel = null, formatManyLabel = null,
-	icon = "", multiple = false, hint = "",
+	icon = "", multiple = false, hint = "", aside = null,
 } = {}) {
 	const people = options.map(option => {
 		const actor = option.actor ?? null;
@@ -38,7 +38,7 @@ export function pickPersonOnMap({
 	return pickPerson({
 		title: title || localize("RELMAP.linkPickTitle"),
 		buttonLabel: buttonLabel || localize("RELMAP.choose"),
-		formatLabel, formatManyLabel, icon, multiple, hint,
+		formatLabel, formatManyLabel, icon, multiple, hint, aside,
 		groups: groupPeople(people),
 	});
 }
@@ -69,11 +69,17 @@ export function pickPersonToLink({ from = "", options = [] } = {}) {
  * AS MANY AS THEY LIKE. A board is set up by putting a household or a faction on it, and asking one
  * name at a time meant reopening this window and typing into the find box again for every person. The
  * names are seated in one write, so it is also one step to undo.
+ *
+ * `canCreate` puts "New person" in the footer, for a face that does not exist yet: pressed, this
+ * settles on `PICKED_ASIDE` and the caller opens core's Create Actor dialog instead.
  */
-export function pickPersonToAdd({ options = [] } = {}) {
+export function pickPersonToAdd({ options = [], canCreate = false } = {}) {
 	return pickPersonOnMap({
 		options,
 		multiple: true,
+		aside: canCreate
+			? { label: localize("RELMAP.create"), hint: localize("RELMAP.createHint"), icon: "fa-user-pen" }
+			: null,
 		title: localize("RELMAP.addTitle"),
 		hint: localize("RELMAP.addPickHint"),
 		buttonLabel: localize("RELMAP.choose"),

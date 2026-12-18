@@ -4384,6 +4384,10 @@ textarea.relmap-tiebar-words:disabled,
 
 .relmap-person-picker-foot { flex: 0 0 auto; }
 
+/* "New person" in the chooser's footer: pushed to the start of a row that otherwise sits at its end,
+   so it is held apart from the confirm and Cancel it is not one of. */
+.relmap-person-picker-foot .relmap-person-picker-aside { margin-inline-end: auto; }
+
 /* ── The rail the people chooser wears ─────────────────────────────────────────────────────── */
 .relmap-rail-main {
 	padding: 12px 20px 16px;
@@ -4453,6 +4457,18 @@ textarea.relmap-tiebar-words:disabled,
 
 .relmap-rail-nav button:disabled,
 .relmap-dialog .form-footer button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* THE CHOOSER'S FOOTER WORDS, TRIMMED TO THEIR CAPITALS, as `.relmap-tool > span` is and for its
+   reason: the button centres its word's line box, Blink floors the half-leading, and in Signika the
+   words of New person, the confirm and Cancel all stood 1.6-1.9px high (ink, Foundry 14, 1x to
+   1.5x). The button is a flex box, so the word is a flex item the trim reaches; the padding puts back
+   the height the trim took off, so no button changes size. */
+@supports (text-box: trim-both cap alphabetic) {
+	.relmap-rail-nav button > span {
+		text-box: trim-both cap alphabetic;
+		padding-block: calc((1lh - 1cap) / 2);
+	}
+}
 
 .relmap-rail-nav button:focus-visible,
 .relmap-dialog .form-footer button:focus-visible {
