@@ -22,6 +22,7 @@ import { deathEffectActor } from "./module/relmap/relmap-dead.js";
 import { setChipTextMeasure } from "./module/utils/relmap-geometry.js";
 import { canvasChipMeasure } from "./module/utils/relmap-chip-measure.js";
 import { RELMAP_LAYER, createRelmapCanvasLayer, installSceneBoardHooks } from "./module/scene/RelmapCanvasLayer.js";
+import { RELMAP_WEIGHT_SETTING } from "./module/relmap/relmap-weights.js";
 
 /** The templates the window renders, fetched once at init rather than on the first open. */
 const TEMPLATES = [
@@ -53,6 +54,12 @@ async function openMaps(which = null) {
 Hooks.once("init", () => {
 	registerSettings({ onHighContrast: () => refreshOpenWindows() });
 	installThemeFollower();
+	// THE DIALS ARE ONE RECORD IN THIS BROWSER, pressed from any map window or from a Scene's Map tools:
+	// every open window follows the last press, wherever it was made (the Scene follows on its own).
+	Hooks.on("clientSettingChanged", key => {
+		if (key !== `${MODULE_ID}.${RELMAP_WEIGHT_SETTING}`) return;
+		for (const [, app] of openWindows()) app?.followWeights?.();
+	});
 	// Which browser window the reader is working in, so a dialog opened from a popped-out map opens
 	// there (v14; module/utils/detached-window.js).
 	trackReaderWindow();
