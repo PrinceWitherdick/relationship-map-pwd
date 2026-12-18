@@ -1672,8 +1672,8 @@ export function installSceneBoardHooks() {
 		leaveRelmapControl();
 	});
 	Hooks.on("canvasPan", () => layer()?.onPan());
-	// The Map tools window follows the Scene controls: a tool picked there, or a switch turned.
-	Hooks.on("activateSceneControls", () => followSceneTools());
+	// The Map tools window follows the Scene controls: a tool picked there, or a switch turned. Core
+	// re-renders its controls for either, and has no hook of its own for a pick (neither v13 nor v14).
 	Hooks.on("renderSceneControls", () => {
 		pickMapOnArrival();
 		followSceneTools();
