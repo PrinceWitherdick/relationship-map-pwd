@@ -163,6 +163,8 @@ export function createRelmapCanvasLayer() {
 			this.boardStyle = null;
 			this._styleKey = "";
 			this._drag = null;
+			/** A repaint asked for while a drag was in the air, and owed once it ends (`_dragEnded`). */
+			this._owedRepaint = false;
 			this._landing = new Map();
 			this._repaint = foundry.utils.debounce(() => this.refresh(), SYNC_DEBOUNCE_MS);
 			this._zoomQueued = false;
@@ -268,6 +270,7 @@ export function createRelmapCanvasLayer() {
 			this._aim = "";
 			this._release = null;
 			this._drag = null;
+			this._owedRepaint = false;
 			this._landing.clear();
 			this._dropGraphics();
 			this.board = null;
@@ -371,7 +374,11 @@ export function createRelmapCanvasLayer() {
 			// ⚠ NOT `canvas.ready`, which is still false while the layers are being drawn -- the one
 			// moment this is certain to be asked. What it needs is a Scene with its dimensions and the
 			// primary group to draw into.
-			if (!canvas.scene || !canvas.dimensions || !canvas.primary || this._drag) return;
+			if (!canvas.scene || !canvas.dimensions || !canvas.primary) return;
+			// ⚠ OWED, NOT DROPPED: a write from across the table arriving mid-drag is drawn once the drag
+			// ends (`_dragEnded`), whether or not the drag itself writes anything then.
+			if (this._drag) { this._owedRepaint = true; return; }
+			this._owedRepaint = false;
 			this.board = boardForScene(canvas.scene);
 			if (!this.board) {
 				// Nothing left to hold: the bars let go without writing onto a board that is not there.
@@ -926,6 +933,7 @@ export function createRelmapCanvasLayer() {
 			if (this._drag && event?.interactionData?.destination) this._onDragLeftMove(event);
 			const drag = this._drag;
 			this._drag = null;
+			this._dragEnded();
 			if (drag?.kind === "band") {
 				this.graphics?.showBand(null);
 				this.cursor = "default";
@@ -963,11 +971,23 @@ export function createRelmapCanvasLayer() {
 			}
 		}
 
+		/**
+		 * A drag over: anything somebody else changed while it was in the air, which `refresh` held back,
+		 * is drawn now. Debounced, so a drop that writes (and so repaints) costs no second paint, and a
+		 * slip, a box round nobody, a failed write or Escape still catch up.
+		 */
+		_dragEnded() {
+			if (!this._owedRepaint) return;
+			this._owedRepaint = false;
+			this._repaint();
+		}
+
 		_onDragLeftCancel(_event) {
 			if (!this._drag) return;
 			const drag = this._drag;
 			const kind = drag.kind;
 			this._drag = null;
+			this._dragEnded();
 			this.cursor = "default";
 			this.graphics?.showBand(null);
 			this.graphics?.showBox(null);

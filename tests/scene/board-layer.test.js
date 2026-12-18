@@ -709,6 +709,29 @@ describe("editing a board from its Scene", () => {
 		}
 	});
 
+	// ⚠ A WRITE FROM ACROSS THE TABLE MID-DRAG is held back, not thrown away: a drag that ends writing
+	// nothing (a slip, a box round nobody, Escape) still draws it.
+	it("draws what somebody else changed mid-drag once the drag ends, whether or not it wrote", async () => {
+		const { layer, press } = editingLayer({ tool: "group" });
+		globalThis.canvas.scene = {};
+		layer._repaint = vi.fn();
+		layer._onDragLeftStart(press(600, 600));
+		layer.refresh();
+		expect(layer._repaint).not.toHaveBeenCalled();
+		layer._onDragLeftCancel({});
+		expect(layer._repaint).toHaveBeenCalledTimes(1);
+
+		layer._onDragLeftStart(press(600, 600));
+		layer.refresh();
+		await layer._onDragLeftDrop({});
+		expect(layer._repaint).toHaveBeenCalledTimes(2);
+
+		// Nothing changed while it was in the air: nothing owed.
+		layer._onDragLeftStart(press(600, 600));
+		layer._onDragLeftCancel({});
+		expect(layer._repaint).toHaveBeenCalledTimes(2);
+	});
+
 	it("puts the words typed on a line onto that line alone, and the whole board only mid-drag", async () => {
 		const { layer } = editingLayer();
 		const { normalizeGraph } = await import("../../module/relmap/relmap-store.js");
