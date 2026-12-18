@@ -44,7 +44,7 @@ class FakeGraphics extends FakeDisplay {
 }
 for (const name of [
 	"beginFill", "endFill", "beginTextureFill", "lineStyle", "moveTo", "lineTo", "quadraticCurveTo",
-	"drawRect", "drawRoundedRect", "drawCircle", "drawEllipse", "drawPolygon",
+	"drawRect", "drawRoundedRect", "drawCircle", "drawEllipse", "drawPolygon", "drawShape",
 ]) {
 	FakeGraphics.prototype[name] = function (...args) { this.calls.push([name, ...args]); return this; };
 }
@@ -66,7 +66,7 @@ const PIXI_FAKE = {
 	Sprite: class extends FakeDisplay { constructor(texture) { super(); this.texture = texture; } },
 	Texture: { from: source => { const t = fakeTexture(source, source); madeTextures.push(t); return t; } },
 	LINE_CAP: { ROUND: "round" },
-	LINE_JOIN: { ROUND: "round" },
+	LINE_JOIN: { ROUND: "round", BEVEL: "bevel" },
 };
 
 let BoardGraphics;
@@ -76,6 +76,7 @@ let loadChipImage;
 let createRelmapCanvasLayer;
 let installSceneBoardHooks;
 let showsOtherBoard;
+let outlineCanvasOnly;
 
 /** Core's InteractionLayer, as far as the layer leans on it. */
 class FakeInteractionLayer {
@@ -91,7 +92,7 @@ beforeAll(async () => {
 	globalThis.foundry.canvas = { layers: { InteractionLayer: FakeInteractionLayer } };
 	vi.doMock("../../module/dialogs/RelationshipMapWindow.js", () => ({ openRelationshipMap: vi.fn() }));
 	({ BoardGraphics, chipRasterPx, chipSilhouette, loadChipImage } = await import("../../module/scene/board-graphics.js"));
-	({ createRelmapCanvasLayer, installSceneBoardHooks, showsOtherBoard } = await import("../../module/scene/RelmapCanvasLayer.js"));
+	({ createRelmapCanvasLayer, installSceneBoardHooks, outlineCanvasOnly, showsOtherBoard } = await import("../../module/scene/RelmapCanvasLayer.js"));
 });
 
 afterAll(() => {
@@ -1170,5 +1171,46 @@ describe("an oval group's corners on a Scene", () => {
 		const ne = groupCorners(outline.rect).find(grip => grip.corner === "ne");
 		expect(BoardGraphics.prototype.gripAt.call(drawn, ne)).toBe("ne");
 		expect(BoardGraphics.prototype.gripAt.call(drawn, { x: group.right, y: group.top })).toBeNull();
+	});
+});
+
+// Core outlines every Scene twice: the padded canvas, and the Scene's own rectangle inside it. On a
+// board's Scene the paper and the people run on into the padding, so the inner square marked nothing.
+describe("a board's Scene outlined at the canvas's edge alone", () => {
+	const RECT = { x: 0, y: 0, width: 2000, height: 1600 };
+	const canvasWith = (outline, padding = 0.5) => ({
+		scene: { padding },
+		dimensions: { rect: RECT, sceneRect: { x: 500, y: 400, width: 1000, height: 800 }, uiScale: 1.5 },
+		interface: { children: [outline] },
+	});
+	/** Core's two lines: the canvas's edge, then the faint one round the Scene's rectangle. */
+	const coreOutline = () => new FakeGraphics()
+		.lineStyle({ alpha: 0.75 }).drawShape(RECT)
+		.lineStyle({ alpha: 0.25 }).drawShape({ x: 500, y: 400, width: 1000, height: 800 });
+
+	it("draws the canvas's edge and nothing round the Scene's rectangle", () => {
+		const outline = coreOutline();
+		outlineCanvasOnly(canvasWith(outline));
+		const shapes = outline.calls.filter(([name]) => name === "drawShape").map(([, shape]) => shape);
+		expect(shapes).toEqual([RECT]);
+		const style = outline.calls.find(([name]) => name === "lineStyle")[1];
+		expect(style).toMatchObject({ alpha: 0.75, color: 0, width: 6, alignment: 1 });
+	});
+
+	it("leaves a Scene with no padding as core drew it: its rectangle is the canvas's edge", () => {
+		const outline = coreOutline();
+		const before = [...outline.calls];
+		outlineCanvasOnly(canvasWith(outline, 0));
+		expect(outline.calls).toEqual(before);
+	});
+
+	it("leaves the group alone where its first child is not a bare Graphics", () => {
+		const container = new FakeContainer();
+		expect(() => outlineCanvasOnly(canvasWith(container))).not.toThrow();
+		const parent = new FakeGraphics();
+		parent.children = [new FakeGraphics()];
+		const before = [...parent.calls];
+		outlineCanvasOnly(canvasWith(parent));
+		expect(parent.calls).toEqual(before);
 	});
 });

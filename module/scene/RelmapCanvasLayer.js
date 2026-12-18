@@ -1656,6 +1656,7 @@ export function installSceneBoardHooks() {
 		if (scene?.id !== globalThis.canvas?.scene?.id || !showsOtherBoard(changed)) return;
 		layer()?.queueRefresh();
 		if (!sceneBoardOf(scene)) leaveRelmapControl();
+		else outlineCanvasOnly(globalThis.canvas);
 		ui.controls?.render?.({ reset: true });
 	});
 	// A SCENE GOING with the map's tools picked: off them now, while core still has the group. The Scene
@@ -1679,9 +1680,38 @@ export function installSceneBoardHooks() {
 		// ONE HANDLER FOR THE LIFE OF THE PAGE: core keeps every one it is given and has no way to take
 		// one back, and refuses the same function twice, so this is safe across every Scene change.
 		globalThis.canvas?.registerMouseMoveHandler?.(onCanvasMouseMove, 0, null, true);
+		if (sceneBoardOf(globalThis.canvas?.scene)) outlineCanvasOnly(globalThis.canvas);
 		// And once more now the canvas is whole, if anything changed while it was being drawn.
 		layer()?.settle();
 	});
+}
+
+/**
+ * A board's Scene outlined at the canvas's edge alone, without the line core draws round the Scene's
+ * own rectangle.
+ *
+ * Core's interface group outlines every Scene twice (`#drawOutline`, both cores): a dark line round the
+ * padded canvas, where the primary group is masked and a token stood past it is cut off, and a faint one
+ * round the Scene's rectangle, to mark the playable space from the buffer. On a board's Scene there is
+ * no such line to mark: the board's paper runs on into the padding, people may stand there, and tokens
+ * go there as freely as anywhere. So the faint square round the middle was a border round nothing. The
+ * edge of the canvas is a real one, and keeps its line.
+ *
+ * ⚠ FOUND BY ITS PLACE: the outline is the first child core gives the group on every draw (its
+ * `_tearDown` empties the group first), and is not kept anywhere it could be named. Anything else there,
+ * or a Scene with no padding (whose rectangle IS the canvas's edge), is left as core drew it.
+ */
+export function outlineCanvasOnly(canvas) {
+	const outline = canvas?.interface?.children?.[0];
+	const rect = canvas?.dimensions?.rect;
+	if (!canvas?.scene?.padding || !rect || !(outline instanceof PIXI.Graphics) || outline.children?.length) return;
+	outline.clear().lineStyle({
+		alignment: 1,
+		alpha: 0.75,
+		color: 0x000000,
+		join: PIXI.LINE_JOIN.BEVEL,
+		width: 4 * (canvas.dimensions.uiScale ?? 1),
+	}).drawShape(rect);
 }
 
 /** The keys of a Scene's board flag that record what the module wrote, rather than say what it shows. */
