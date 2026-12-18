@@ -1055,22 +1055,44 @@ describe("Arrange on a board's Scene", () => {
 		}
 	});
 
-	// ⚠ Core lights the switch before it asks the layer.
-	it("puts the Scene controls' switch out again when it cannot start", () => {
+	it("does not start Arrange with nothing drawn", () => {
 		fakeCanvas();
 		const Layer = createRelmapCanvasLayer();
 		const layer = new Layer();
-		const tool = { active: true };
-		const render = vi.fn();
-		globalThis.ui = { controls: { controls: { relmap: { tools: { forces: tool } } }, render } };
+		// Nothing drawn yet: no plan, no board.
+		layer.setForces(true);
+		expect(layer._forces ?? null).toBeNull();
+	});
+
+	// ⚠ ARRANGE ONLY EVER RUNS UNDER THE MAP'S CONTROLS (`_deactivate` puts it back on leaving them), and
+	// the Map tools window stays open under Tokens: Arrange started from there brings the controls up.
+	it("brings the map's controls up when Arrange starts under another layer's", () => {
+		fakeCanvas();
+		const activate = vi.fn();
+		const uiWas = globalThis.ui;
+		globalThis.ui = { controls: { activate } };
 		try {
-			// Nothing drawn yet: no plan, no board.
+			const Layer = createRelmapCanvasLayer();
+			const layer = new Layer();
+			layer._startForces = () => { layer._forces = {}; };
+			layer.active = false;
 			layer.setForces(true);
-			expect(layer._forces ?? null).toBeNull();
-			expect(tool.active).toBe(false);
-			expect(render).toHaveBeenCalled();
+			expect(activate).toHaveBeenCalledWith({ control: "relmap" });
+			// Already up: nothing to bring up.
+			layer._forces = null;
+			layer.active = true;
+			activate.mockClear();
+			layer.setForces(true);
+			expect(activate).not.toHaveBeenCalled();
+			// Refused: the controls are left where the reader had them.
+			layer._startForces = () => {};
+			layer._syncForcesTool = () => {};
+			layer._forces = null;
+			layer.active = false;
+			layer.setForces(true);
+			expect(activate).not.toHaveBeenCalled();
 		} finally {
-			delete globalThis.ui;
+			globalThis.ui = uiWas;
 		}
 	});
 

@@ -477,8 +477,6 @@
       "group": "Group: drag a box round some people to put them in a new group.",
       "boards": "Boards of this map",
       "boardGo": "Go to this board's Scene",
-      "captions": "Show what the lines say",
-      "window": "Open this board in its window, to edit it",
       "noBoard": "The board this Scene shows has been deleted, or is not shared with you.",
       "writeFailed": "That move could not be saved. Try it again, or ask your GM to check your permissions.",
       "changeFailed": "That change could not be saved. Try it again, or ask your GM to check your permissions.",
@@ -496,6 +494,15 @@
       "growNone": "A bigger Scene would not draw this map any bigger: it is already as big as it gets here.",
       "growNotAllowed": "Only someone who may change this Scene can grow it.",
       "growFailed": "The Scene could not be grown. Try again, or change its size in its settings."
+    },
+    "sceneTools": {
+      "button": "Map tools: sizes, labels, undo and everything else the map's window has",
+      "title": "Map tools",
+      "openMap": "Open map",
+      "drawn": "How it is drawn, for you",
+      "edit": "Change the board",
+      "hand": "Move",
+      "lookOnly": "You can look at this board but not change it."
     },
     "settings": {
       "highContrast": {

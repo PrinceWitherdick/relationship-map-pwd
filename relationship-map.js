@@ -29,6 +29,7 @@ const TEMPLATES = [
 	"modules/relationship-map-pwd/templates/dialogs/relationship-map.hbs",
 	"modules/relationship-map-pwd/templates/dialogs/partials/relationship-map-board.hbs",
 	"modules/relationship-map-pwd/templates/dialogs/person-picker.hbs",
+	"modules/relationship-map-pwd/templates/dialogs/scene-tools.hbs",
 ];
 
 /**
