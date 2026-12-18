@@ -484,6 +484,143 @@
 	border-top: 1px solid var(--relmap-rule);
 }
 
+/* ── Cropping a picture of the map ──────────────────────────────────────────────────────────────
+   module/dialogs/picture-crop.js. The PNG shown shrunk to fit, with a box over it: outside the box is
+   dimmed (the box's own shadow, clipped by the stage), and its edges and corners carry handles.
+   The dim and the handles are the same in both themes: they are drawn over the picture, whose ground is
+   whichever theme it was taken in. */
+.relmap-crop {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.relmap-crop-hint {
+	font-size: var(--relmap-fs-sm);
+	color: var(--relmap-text-secondary);
+}
+
+.relmap-crop-stage {
+	position: relative;
+	align-self: center;
+	overflow: hidden;
+	outline: 1px solid var(--relmap-rule);
+	touch-action: none;
+	user-select: none;
+}
+
+.relmap-crop-img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	border: 0;
+	pointer-events: none;
+}
+
+/* The white line, a dark one outside it so it shows on a white picture too, then the dim to the
+   stage's edges. Shadows and not a border, so a handle at 0% or 100% sits on the line itself. */
+.relmap-crop-box {
+	position: absolute;
+	cursor: move;
+	box-shadow: 0 0 0 1px #fff, 0 0 0 2px rgb(0 0 0 / 0.6), 0 0 0 100vmax rgb(0 0 0 / 0.5);
+}
+
+.relmap-crop-box:focus-visible {
+	outline: 2px solid var(--relmap-accent);
+	outline-offset: 3px;
+}
+
+.relmap-crop-handle {
+	position: absolute;
+	width: 12px;
+	height: 12px;
+	margin: -6px 0 0 -6px;
+	box-sizing: border-box;
+	background: #fff;
+	border: 1px solid rgb(0 0 0 / 0.7);
+	border-radius: 2px;
+}
+
+/* A larger target than the square drawn, for a finger. */
+.relmap-crop-handle::before {
+	content: "";
+	position: absolute;
+	inset: -8px;
+}
+
+.relmap-crop-handle:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 3px var(--relmap-accent);
+}
+
+.relmap-crop-handle--n { left: 50%; top: 0; cursor: ns-resize; }
+.relmap-crop-handle--ne { left: 100%; top: 0; cursor: nesw-resize; }
+.relmap-crop-handle--e { left: 100%; top: 50%; cursor: ew-resize; }
+.relmap-crop-handle--se { left: 100%; top: 100%; cursor: nwse-resize; }
+.relmap-crop-handle--s { left: 50%; top: 100%; cursor: ns-resize; }
+.relmap-crop-handle--sw { left: 0; top: 100%; cursor: nesw-resize; }
+.relmap-crop-handle--w { left: 0; top: 50%; cursor: ew-resize; }
+.relmap-crop-handle--nw { left: 0; top: 0; cursor: nwse-resize; }
+
+.relmap-crop-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.relmap-crop-size {
+	font-size: var(--relmap-fs-sm);
+	color: var(--relmap-text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+
+/* WHOLE PICTURE, in the footer buttons' skin. ⚠ A BLOCK, NOT CORE'S FLEX BUTTON, so its word can be
+   trimmed to its capitals on the button itself (below); the padding puts back the height the trim
+   takes off, so it is as tall as the footer's presses. */
+.relmap-crop-whole {
+	display: inline-block;
+	flex: none;
+	width: auto;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 6px 14px;
+	line-height: 1.4;
+	font-family: var(--relmap-font);
+	font-size: var(--relmap-fs-sm);
+	cursor: pointer;
+	border: 1px solid var(--relmap-rule-strong);
+	border-radius: var(--relmap-radius);
+	background: var(--relmap-button-bg);
+	color: var(--relmap-text-body);
+}
+
+.relmap-crop-whole:hover {
+	background: var(--relmap-button-hover-bg);
+}
+
+.relmap-crop-whole:focus-visible {
+	outline: 2px solid var(--relmap-accent);
+	outline-offset: 2px;
+}
+
+/* Every word in the crop window's presses trimmed to its capitals, as the yes-or-no questions' are
+   (`.relmap-confirm-dialog`, further down) and for their reason: a line box centred in core's flex
+   button leaves Signika's capitals high. */
+@supports (text-box: trim-both cap alphabetic) {
+	.relmap-picture-crop-dialog .form-footer button > span {
+		text-box: trim-both cap alphabetic;
+		padding-block: calc((1lh - 1cap) / 2);
+	}
+
+	.relmap-crop-whole {
+		text-box: trim-both cap alphabetic;
+		padding-block: calc(6px + (1lh - 1cap) / 2);
+	}
+}
+
 /* ── Relationship map ─────────────────────────────────────────────────────────
    Who at this table knows whom, drawn as portraits and labelled lines.
    module/dialogs/RelationshipMapWindow.js, templates/dialogs/relationship-map.hbs.

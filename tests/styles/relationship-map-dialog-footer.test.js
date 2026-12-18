@@ -32,6 +32,23 @@ describe("the people chooser's footer words", () => {
 	});
 });
 
+// THE PICTURE CROP WINDOW'S PRESSES: its footer words, trimmed as the questions' are, and Whole picture
+// on the window itself, which is trimmed on the button and so must be a block, never a flex box (core's
+// buttons are flex, and a trim on a box that lays out children trims nothing).
+describe("the picture crop window's presses", () => {
+	it("trims the footer words to their capitals, with the height padded back, behind @supports", () => {
+		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-picture-crop-dialog \.form-footer button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
+	});
+
+	it("trims Whole picture on an inline-block button, with its padding put back", () => {
+		expect(declared(".relmap-crop-whole", "display")).toBe("inline-block");
+		expect(declared(".relmap-crop-whole", "text-box")).toBe("trim-both cap alphabetic");
+		expect(declared(".relmap-crop-whole", "padding-block")).toBe("calc(6px + (1lh - 1cap) / 2)");
+		expect(declared(".relmap-crop-whole", "height")).toBe("auto");
+		expect(declared(".relmap-crop-whole", "min-height")).toBe("0");
+	});
+});
+
 describe("dialog footer buttons", () => {
 	for (const selector of [".relmap-dialog .form-footer button", ".relmap-rail-nav button"]) {
 		it(`take their height from their padding: ${selector}`, () => {

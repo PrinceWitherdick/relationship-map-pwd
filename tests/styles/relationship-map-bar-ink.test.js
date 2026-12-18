@@ -271,7 +271,9 @@ describe("the words on the footer's tools", () => {
 	// Without `text-box` the padding would be added to an untrimmed line box, and every button with
 	// words would grow taller than the history pair beside it.
 	it("are trimmed only where the browser can trim", () => {
-		const block = stripComments(CSS).match(/@supports\s*\(\s*text-box:\s*trim-both cap alphabetic\s*\)\s*\{([\s\S]*?\})\s*\}/);
+		// Whichever of the stylesheet's `@supports (text-box)` blocks holds the span: there is more than one.
+		const blocks = [...stripComments(CSS).matchAll(/@supports\s*\(\s*text-box:\s*trim-both cap alphabetic\s*\)\s*\{([\s\S]*?\})\s*\}/g)];
+		const block = blocks.find(found => found[1].includes(SPAN)) ?? null;
 		expect(block, "an @supports (text-box) block").not.toBeNull();
 		expect(block[1]).toContain(SPAN);
 		expect(block[1]).toMatch(/text-box\s*:/);
