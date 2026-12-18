@@ -962,3 +962,20 @@ describe("Arrange on a board's Scene", () => {
 		expect(layer._gripAt({ x: 0, y: 0 })).toBeNull();
 	});
 });
+
+describe("an oval group's corners on a Scene", () => {
+	// ⚠ NOT THE ELLIPSE'S OWN BOUNDS, which stand √2 further out: the window's handles, and the resize
+	// (`groupResize`), are the corners of the rectangle the oval is drawn through.
+	it("are the corners of the rectangle it is drawn through, as in the window", async () => {
+		const { groupCorners, groupOutline } = await import("../../module/utils/relmap-geometry.js");
+		const { outlineGeometry } = await import("../../module/scene/board-plan.js");
+		const board = { width: 1000, height: 800 };
+		const outline = groupOutline([{ x: 40, y: 40 }, { x: 60, y: 60 }], { board, shape: "oval" });
+		const group = { id: "g", ...outlineGeometry(outline, board) };
+		expect(group.right).toBeGreaterThan(outline.rect.right + 10);
+		const drawn = { plan: { groups: [group] }, picked: { group: "g" }, gripsShown: true, zoom: 1 };
+		const ne = groupCorners(outline.rect).find(grip => grip.corner === "ne");
+		expect(BoardGraphics.prototype.gripAt.call(drawn, ne)).toBe("ne");
+		expect(BoardGraphics.prototype.gripAt.call(drawn, { x: group.right, y: group.top })).toBeNull();
+	});
+});
