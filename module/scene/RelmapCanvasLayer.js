@@ -1655,8 +1655,10 @@ export function installSceneBoardHooks() {
 	Hooks.on("updateScene", (scene, changed) => {
 		if (scene?.id !== globalThis.canvas?.scene?.id || !showsOtherBoard(changed)) return;
 		layer()?.queueRefresh();
-		if (!sceneBoardOf(scene)) leaveRelmapControl();
-		else outlineCanvasOnly(globalThis.canvas);
+		if (!sceneBoardOf(scene)) {
+			leaveRelmapControl();
+			outlineAsCore(globalThis.canvas);
+		} else outlineCanvasOnly(globalThis.canvas);
 		ui.controls?.render?.({ reset: true });
 	});
 	// A SCENE GOING with the map's tools picked: off them now, while core still has the group. The Scene
@@ -1708,13 +1710,39 @@ export function outlineCanvasOnly(canvas) {
 	const outline = canvas?.interface?.children?.[0];
 	const rect = canvas?.dimensions?.rect;
 	if (!canvas?.scene?.padding || !rect || !(outline instanceof PIXI.Graphics) || outline.children?.length) return;
-	outline.clear().lineStyle({
+	outline.clear().lineStyle(outlineStyle(canvas, 0.75)).drawShape(rect);
+	outline.relmapTrimmed = true;
+}
+
+/**
+ * Core's own outline drawn back, on a Scene that stopped showing a board while it was up: without a
+ * redraw, the faint line `outlineCanvasOnly` took away would stay gone from an ordinary Scene.
+ *
+ * As core's `#drawOutline` draws it: the canvas's edge where there is padding, and the Scene's
+ * rectangle inside, fainter beside an edge. v13 draws that inner line only on a Scene with no
+ * background picture; v14 on every Scene. Only an outline this module trimmed is touched.
+ */
+export function outlineAsCore(canvas) {
+	const outline = canvas?.interface?.children?.[0];
+	const { rect, sceneRect } = canvas?.dimensions ?? {};
+	if (!(outline instanceof PIXI.Graphics) || !outline.relmapTrimmed || !rect || !sceneRect) return;
+	const edge = canvas.scene?.padding !== 0;
+	const inner = (globalThis.game?.release?.generation ?? 13) >= 14 || !canvas.scene?.background?.src;
+	outline.clear();
+	if (edge) outline.lineStyle(outlineStyle(canvas, 0.75)).drawShape(rect);
+	if (inner) outline.lineStyle(outlineStyle(canvas, edge ? 0.25 : 0.75)).drawShape(sceneRect).endFill();
+	delete outline.relmapTrimmed;
+}
+
+/** The line core outlines a Scene with, at the given strength. */
+function outlineStyle(canvas, alpha) {
+	return {
 		alignment: 1,
-		alpha: 0.75,
+		alpha,
 		color: 0x000000,
 		join: PIXI.LINE_JOIN.BEVEL,
-		width: 4 * (canvas.dimensions.uiScale ?? 1),
-	}).drawShape(rect);
+		width: 4 * (canvas.dimensions?.uiScale ?? 1),
+	};
 }
 
 /** The keys of a Scene's board flag that record what the module wrote, rather than say what it shows. */

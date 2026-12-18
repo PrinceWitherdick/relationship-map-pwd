@@ -77,6 +77,7 @@ let createRelmapCanvasLayer;
 let installSceneBoardHooks;
 let showsOtherBoard;
 let outlineCanvasOnly;
+let outlineAsCore;
 
 /** Core's InteractionLayer, as far as the layer leans on it. */
 class FakeInteractionLayer {
@@ -92,7 +93,7 @@ beforeAll(async () => {
 	globalThis.foundry.canvas = { layers: { InteractionLayer: FakeInteractionLayer } };
 	vi.doMock("../../module/dialogs/RelationshipMapWindow.js", () => ({ openRelationshipMap: vi.fn() }));
 	({ BoardGraphics, chipRasterPx, chipSilhouette, loadChipImage } = await import("../../module/scene/board-graphics.js"));
-	({ createRelmapCanvasLayer, installSceneBoardHooks, outlineCanvasOnly, showsOtherBoard } = await import("../../module/scene/RelmapCanvasLayer.js"));
+	({ createRelmapCanvasLayer, installSceneBoardHooks, outlineAsCore, outlineCanvasOnly, showsOtherBoard } = await import("../../module/scene/RelmapCanvasLayer.js"));
 });
 
 afterAll(() => {
@@ -1289,5 +1290,41 @@ describe("a board's Scene outlined at the canvas's edge alone", () => {
 		const before = [...parent.calls];
 		outlineCanvasOnly(canvasWith(parent));
 		expect(parent.calls).toEqual(before);
+	});
+
+	// A Scene that stops showing a board while it is up is an ordinary Scene again, with no redraw.
+	describe("drawn back as core drew it, once the board goes", () => {
+		const SCENE_RECT = { x: 500, y: 400, width: 1000, height: 800 };
+		const releaseWas = globalThis.game?.release;
+		afterAll(() => { globalThis.game.release = releaseWas; });
+		const shapesOf = outline => outline.calls.filter(([name]) => name === "drawShape").map(([, shape]) => shape);
+
+		it("puts the faint line round the Scene's rectangle back (v14: every Scene)", () => {
+			globalThis.game.release = { generation: 14 };
+			const outline = coreOutline();
+			const canvas = canvasWith(outline);
+			outlineCanvasOnly(canvas);
+			outlineAsCore(canvas);
+			expect(shapesOf(outline)).toEqual([RECT, SCENE_RECT]);
+			const alphas = outline.calls.filter(([name]) => name === "lineStyle").map(([, style]) => style.alpha);
+			expect(alphas).toEqual([0.75, 0.25]);
+		});
+
+		it("on v13, only round a Scene with no background picture, as core draws it", () => {
+			globalThis.game.release = { generation: 13 };
+			const outline = coreOutline();
+			const canvas = canvasWith(outline);
+			canvas.scene.background = { src: "map.webp" };
+			outlineCanvasOnly(canvas);
+			outlineAsCore(canvas);
+			expect(shapesOf(outline)).toEqual([RECT]);
+		});
+
+		it("leaves an outline it never trimmed alone", () => {
+			const outline = coreOutline();
+			const before = [...outline.calls];
+			outlineAsCore(canvasWith(outline));
+			expect(outline.calls).toEqual(before);
+		});
 	});
 });
