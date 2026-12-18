@@ -1666,12 +1666,14 @@ export function installSceneBoardHooks() {
 	// (Core has deactivated the layer by now, which puts it back quietly too: see `_deactivate`.)
 	Hooks.on("canvasTearDown", () => {
 		layer()?.setForces(false, { quiet: true });
+		noteLeaving();
 		leaveRelmapControl();
 	});
 	Hooks.on("canvasPan", () => layer()?.onPan());
 	// The Map tools window follows the Scene controls: a tool picked there, or a switch turned.
 	Hooks.on("activateSceneControls", () => followSceneTools());
 	Hooks.on("renderSceneControls", () => {
+		pickMapOnArrival();
 		followSceneTools();
 	});
 	// An actor dropped on the board with the map's tools picked joins the map instead of becoming a token.
@@ -1681,6 +1683,7 @@ export function installSceneBoardHooks() {
 		// one back, and refuses the same function twice, so this is safe across every Scene change.
 		globalThis.canvas?.registerMouseMoveHandler?.(onCanvasMouseMove, 0, null, true);
 		if (sceneBoardOf(globalThis.canvas?.scene)) outlineCanvasOnly(globalThis.canvas);
+		noteArriving(globalThis.canvas?.scene);
 		// And once more now the canvas is whole, if anything changed while it was being drawn.
 		layer()?.settle();
 	});
@@ -1743,6 +1746,48 @@ export function showsOtherBoard(changed) {
 function leaveRelmapControl() {
 	const controls = globalThis.ui?.controls;
 	if (controls?.control?.name === RELMAP_LAYER) controls.activate({ control: "tokens" });
+}
+
+/**
+ * THE MAP'S CONTROLS PICKED ON ARRIVING AT A BOARD'S SCENE, so the hand (hover, the link handle, drags)
+ * works from the first press, as it does in the window, with no trip to the Scene controls first. Core
+ * hands a canvas press only to the layer whose controls are picked, so under Tokens the board hears
+ * nothing; Tokens stays one click away.
+ *
+ * `leaving`: the Scene torn down last, and whether the map's controls were picked on it. The same Scene
+ * drawn again (core redraws it for a new size, a new grid, or Grow Scene to fit) keeps what the reader
+ * had: one who had gone to Tokens is not pulled back to the map.
+ *
+ * `arriving`: the Scene whose controls are to be picked. ⚠ NOT AT `canvasReady`: core rebuilds its
+ * controls for the new Scene only after that hook (`render({ reset: true })`, Canvas#draw, v13 and v14),
+ * and until then the map's group may not be among them. Picked on the first render that has it.
+ */
+let leaving = { scene: "", onMap: false };
+let arriving = "";
+
+/** A Scene going: remember whether the map's controls were picked on it. Before `leaveRelmapControl`. */
+function noteLeaving() {
+	leaving = {
+		scene: globalThis.canvas?.scene?.id ?? "",
+		onMap: globalThis.ui?.controls?.control?.name === RELMAP_LAYER,
+	};
+}
+
+/** A Scene drawn: its controls to be picked, if it shows a board and the reader had not left the map on it. */
+function noteArriving(scene) {
+	const was = leaving;
+	leaving = { scene: "", onMap: false };
+	arriving = scene?.id && sceneBoardOf(scene) && (scene.id !== was.scene || was.onMap) ? scene.id : "";
+}
+
+/** The map's controls picked, once, as soon as core's controls for the Scene just drawn have them. */
+function pickMapOnArrival() {
+	if (!arriving) return;
+	const controls = globalThis.ui?.controls;
+	if (globalThis.canvas?.scene?.id !== arriving) { arriving = ""; return; }
+	if (!controls?.controls?.[RELMAP_LAYER]) return;
+	arriving = "";
+	if (controls.control?.name !== RELMAP_LAYER) controls.activate?.({ control: RELMAP_LAYER });
 }
 
 /** Core's mouse-move loop, handed to whichever layer is on the canvas now. */

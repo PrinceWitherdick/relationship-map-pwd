@@ -1120,6 +1120,83 @@ describe("Arrange on a board's Scene", () => {
 		}
 	});
 
+	// The hand works from the first press, as in the window: core hands a canvas press only to the layer
+	// whose controls are picked. ⚠ Picked on core's controls render AFTER `canvasReady`, which is when
+	// core rebuilds its controls for the new Scene (Canvas#draw, v13 and v14).
+	describe("arriving at a board's Scene", () => {
+		const BOARD = { "relationship-map-pwd": { board: { entry: "E1", page: "P1" } } };
+		let handlers;
+		let hooksWas;
+		beforeEach(() => {
+			handlers = new Map();
+			hooksWas = globalThis.Hooks;
+			globalThis.Hooks = { on: (name, fn) => handlers.set(name, fn), once: (name, fn) => handlers.set(name, fn) };
+			installSceneBoardHooks();
+		});
+		afterEach(() => {
+			globalThis.Hooks = hooksWas;
+			delete globalThis.ui;
+		});
+
+		/** Core's Scene controls: picked `control`, offering the groups named in `offered`. */
+		function fakeControls(control, offered) {
+			const controls = {
+				control: { name: control },
+				controls: Object.fromEntries(offered.map(name => [name, { name }])),
+				activate: vi.fn(({ control: to }) => { controls.control = { name: to }; }),
+			};
+			globalThis.ui = { controls };
+			return controls;
+		}
+
+		/** Go to `scene`, as core does: tear down, draw, `canvasReady`, then the controls rebuilt. */
+		function goTo(scene, controls, offered) {
+			handlers.get("canvasTearDown")();
+			fakeCanvas({ scene });
+			handlers.get("canvasReady")();
+			controls.controls = Object.fromEntries(offered.map(name => [name, { name }]));
+			handlers.get("renderSceneControls")();
+		}
+
+		it("picks the map's controls, once core's controls for the Scene have them", () => {
+			const controls = fakeControls("tokens", ["tokens"]);
+			fakeCanvas({ scene: { id: "S0", flags: {} } });
+			handlers.get("canvasTearDown")();
+			fakeCanvas({ scene: { id: "S1", flags: BOARD } });
+			handlers.get("canvasReady")();
+			// A render with the last Scene's controls still up: nothing to pick yet.
+			handlers.get("renderSceneControls")();
+			expect(controls.activate).not.toHaveBeenCalled();
+			controls.controls = { tokens: {}, relmap: {} };
+			handlers.get("renderSceneControls")();
+			expect(controls.activate).toHaveBeenCalledExactlyOnceWith({ control: "relmap" });
+			// Once: a reader who goes to Tokens afterwards stays there.
+			controls.control = { name: "tokens" };
+			handlers.get("renderSceneControls")();
+			expect(controls.activate).toHaveBeenCalledTimes(1);
+		});
+
+		it("leaves a Scene with no board on what core picks", () => {
+			const controls = fakeControls("tokens", ["tokens"]);
+			fakeCanvas({ scene: { id: "S0", flags: BOARD } });
+			goTo({ id: "S2", flags: {} }, controls, ["tokens"]);
+			expect(controls.activate).not.toHaveBeenCalledWith({ control: "relmap" });
+		});
+
+		// Core redraws a Scene for a new size or grid (Grow Scene to fit among them).
+		it("keeps a reader on Tokens when their board's Scene is drawn again, and on the map if they were", () => {
+			const scene = { id: "S1", flags: BOARD };
+			const controls = fakeControls("tokens", ["tokens", "relmap"]);
+			fakeCanvas({ scene });
+			goTo(scene, controls, ["tokens", "relmap"]);
+			expect(controls.activate).not.toHaveBeenCalledWith({ control: "relmap" });
+
+			controls.control = { name: "relmap" };
+			goTo(scene, controls, ["tokens", "relmap"]);
+			expect(controls.activate).toHaveBeenLastCalledWith({ control: "relmap" });
+		});
+	});
+
 	// ⚠ CORE DEACTIVATES THE LAYER BEFORE `canvasTearDown` (Canvas#tearDown), under `canvas.loading`.
 	it("is put back without a word when core tears the canvas down, and told when the reader leaves the tools", () => {
 		fakeCanvas();
