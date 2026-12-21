@@ -1450,9 +1450,9 @@ export function createRelmapCanvasLayer() {
 			if (action === "forcesback") { this.setForces(false); return; }
 			if (action === "forceskeep") { this._keepForces(); return; }
 			if (action !== "pull") return;
-			const { was, next } = stepPull(button);
+			const { next, moved } = stepPull(button);
 			this.bars?.paintPull(next);
-			if (next !== was) this._forces?.setPull(next);
+			if (moved) this._forces?.setPull(next);
 		}
 
 		/**

@@ -4604,9 +4604,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 
 	/** The Pull dial in the Arrange bar, moved one step, or put back to 100% by its readout. */
 	_stepPull(button) {
-		const { was, next } = stepPull(button);
+		const { next, moved } = stepPull(button);
 		this._paintPull(next);
-		if (next === was) return;
+		if (!moved) return;
 		this._announce(pullNowWords(next));
 		// AND INTO WHAT THE WINDOW SHOWS NOW. A pan leaves the web alone (`_viewMoved`), so a Pull pressed
 		// is the reader's way to lay it out again where they have since panned to (user, 2026-12-20).
