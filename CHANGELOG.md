@@ -4,6 +4,7 @@
 
 - **New person** has moved into **Add someone**: it is the button at the left of that window's footer, so the row of buttons under the map has more room. When everyone is already on the map, **Add someone** goes straight to making a new person.
 - The words on the **Add someone** window's buttons sit in the middle of their buttons instead of a little high.
+- The number on each dial (Names, Words, Lines and Arrowheads under the map and in **Map tools**, and Arrange's **Pull**) sits in the middle of its box instead of a little high, level with the word "Pull" beside it.
 - The portraits no longer flash white for a moment when the map window draws the map again, as when someone across the table moves a person.
 - Undo with a map open in two windows (or in a window and on its Scene) first saves what every one of them is still holding, such as words half typed into a bar, and only then takes the last change back, so it can no longer take back the change before the one you meant.
 - Resting the pointer on a portrait shows who they are and nothing more: their name, their label and their chips (including any hidden behind "+N"), and "(deleted actor)" for someone whose actor is gone. The instructions that used to follow (double-click, right-click, Shift-click, Alt-drag) are in the README and the wiki. Screen readers hear the same short version.

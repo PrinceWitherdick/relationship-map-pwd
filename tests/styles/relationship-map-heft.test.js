@@ -59,6 +59,17 @@ describe("the readout, which is also the way back to 100%", () => {
 	it("takes core's button margin off", () => {
 		expect(rule(".relmap-heft-now")).toMatch(/margin:\s*0;/);
 	});
+
+	// ⚠ CENTRED ON ITS FIGURES, NOT ITS LINE BOX. As core's flex button it centred Signika's line box,
+	// which sits high on its capitals: the number read 0.5-1.8px high (measured at 1x, 1.25x and 1.5x in
+	// the footer, Map tools and a Scene's Arrange bar), 2px above the dial's trimmed word beside it.
+	// Trimming only reaches a block, so it is one, and never a flex or grid box.
+	it("trims its number to its capitals, as a block rather than a flex box", () => {
+		const block = rule(".relmap-heft-now");
+		expect(block).toMatch(/display:\s*inline-block/);
+		expect(block).not.toMatch(/display:\s*(?:inline-)?(?:flex|grid)/);
+		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-heft-now \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);\s*\}\s*\}/);
+	});
 });
 
 describe("the two arrows", () => {

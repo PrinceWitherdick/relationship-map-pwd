@@ -1362,6 +1362,22 @@ THE WINDOW'S FIRST ROW, and it reads as its own stratum rather than as chrome: w
 	line-height: 1.35;
 	text-align: center;
 	transition: background 120ms ease, border-color 120ms ease;
+	/* ⚠ A BLOCK, NOT CORE'S FLEX BUTTON, so the trim below reaches its words: core lays every button
+	   out as a flex box, which centres Signika's line box, and that sits high on its capitals. The
+	   number read 1.5px high in its box (2px in a Scene's bars), and the dial's word beside it, which
+	   is trimmed, 2px lower than it (measured at 1x, 1.25x and 1.5x). Inline-block, which a flex item
+	   takes as a block. */
+	display: inline-block;
+}
+
+/* TRIMMED TO ITS CAPITALS (its figures are capital height), with the height the trim took put back
+   evenly, as the dial's word (`.relmap-forcebar-name`) and the footer's labels are: the same height as
+   before, with the number on its middle. In the window's footer, in Map tools and on Arrange's bar. */
+@supports (text-box: trim-both cap alphabetic) {
+	.relmap-heft-now {
+		text-box: trim-both cap alphabetic;
+		padding-block: calc((1lh - 1cap) / 2);
+	}
 }
 
 /* Later than the base rule. Only where there is somewhere to go back to: at the base this is a
