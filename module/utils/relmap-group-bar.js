@@ -40,6 +40,7 @@ export class RelmapGroupBar extends RelmapBoardBar {
 	 * @param {HTMLElement} root  the window's root element.
 	 * @param {object} handlers
 	 * @param {Function} handlers.surface  `() => ZoomPanSurface|null`.
+	 * @param {HTMLElement} [handlers.view]  the element the bar is kept inside (RelmapBoardBar).
 	 * @param {Function} handlers.groupAt  `id => {group, members, at}|null`: the group as it stands
 	 *        now, who is in it, and where its name sits on the board in percentages. Null when it is
 	 *        gone, which closes the bar.
@@ -55,7 +56,7 @@ export class RelmapGroupBar extends RelmapBoardBar {
 	 * @param {Function} handlers.canEdit  `() => boolean`.
 	 */
 	constructor(root, {
-		surface, groupAt, onField, onMembers, onDrop, onPicked, selected, onNudged, canEdit = () => true,
+		surface, view, groupAt, onField, onMembers, onDrop, onPicked, selected, onNudged, canEdit = () => true,
 	} = {}) {
 		super(root, {
 			bar: ".relmap-groupbar",
@@ -63,7 +64,7 @@ export class RelmapGroupBar extends RelmapBoardBar {
 			writing: { field: "name", key: "name" },
 			held: GROUP_HELD,
 			spacing: GROUP_BAR_SPACING,
-		}, { surface, onField, onPicked, canEdit });
+		}, { surface, view, onField, onPicked, canEdit });
 		this._groupAt = groupAt ?? (() => null);
 		this._onMembers = onMembers ?? (() => {});
 		this._onDrop = onDrop ?? (() => {});
@@ -318,16 +319,6 @@ export class RelmapGroupBar extends RelmapBoardBar {
 		if (!this.isOpen) return;
 		const held = this._groupAt(this.id);
 		if (held) this._paintMembers(held.members ?? []);
-		this.place();
-	}
-
-	/**
-	 * The outline has moved between paints (Arrange carrying its people): follow its name there, and
-	 * nothing else. `refresh` repaints every control on the bar, which is too much sixty times a second.
-	 */
-	slideTo(id, at) {
-		if (!this.isOpen || !at || this.id !== id) return;
-		this._at = at;
 		this.place();
 	}
 

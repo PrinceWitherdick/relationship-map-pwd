@@ -20,9 +20,11 @@
 
 import { RelmapDialog } from "../utils/relmap-dialog.js";
 import { themedDialogClasses } from "../utils/window-theme.js";
-import { format, localize } from "../utils/i18n.js";
+import { localize } from "../utils/i18n.js";
 import { historyFor } from "../relmap/relmap-history.js";
-import { paintHistoryButton, paintWeightDials, stepWeight, weightRuns } from "../dialogs/RelationshipMapWindow.js";
+import {
+	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightNowWords, weightRuns,
+} from "../relmap/relmap-footer.js";
 
 // A plain literal, so a search for the path finds every place it is used.
 const TEMPLATE = "modules/relationship-map-pwd/templates/dialogs/scene-tools.hbs";
@@ -34,9 +36,9 @@ export class SceneToolsWindow extends RelmapDialog {
 	/**
 	 * @param {{layer: () => object|null}} p  the Scene's map layer, asked afresh every time.
 	 */
-	constructor({ layer } = {}, options = {}) {
+	constructor({ layer }, options = {}) {
 		super(options);
-		this._layer = typeof layer === "function" ? layer : () => null;
+		this._layer = layer;
 		/** Which board and which right to edit the markup was rendered for: either changing re-renders. */
 		this._renderedFor = "";
 		this._watching = null;
@@ -72,7 +74,7 @@ export class SceneToolsWindow extends RelmapDialog {
 			label: localize("RELMAP.sceneTools.openMap"),
 			class: "relmap-scene-tools-open",
 			icon: "fas fa-book-open",
-			onclick: () => this._layer()?.openWindow?.(),
+			onclick: () => this._layer()?.openWindow(),
 		});
 		return buttons;
 	}
@@ -117,8 +119,8 @@ export class SceneToolsWindow extends RelmapDialog {
 
 	/** What the layer says it is showing, or the state of a Scene with no board on it. */
 	_sceneState() {
-		return this._layer()?.toolsState?.() ?? {
-			key: "", name: "", canEdit: false, canGrow: false, doc: null, captionsHidden: false, forcesOn: false, tools: [],
+		return this._layer()?.toolsState() ?? {
+			key: "", canEdit: false, canGrow: false, doc: null, captionsHidden: false, forcesOn: false, tools: [],
 		};
 	}
 
@@ -139,7 +141,7 @@ export class SceneToolsWindow extends RelmapDialog {
 		});
 		root.addEventListener("change", ev => {
 			const box = ev.target;
-			if (box?.dataset?.relmapAction === "hidelabels") this._layer()?.setCaptionsShown?.(!box.checked);
+			if (box?.dataset?.relmapAction === "hidelabels") this._layer()?.setCaptionsShown(!box.checked);
 		});
 		this._watchHistory();
 		this.paint();
@@ -150,12 +152,12 @@ export class SceneToolsWindow extends RelmapDialog {
 		const layer = this._layer();
 		switch (action) {
 			case "weight": return this._stepWeight(button);
-			case "tool": return layer?.pickTool?.(button.dataset.relmapTool);
-			case "forces": return layer?.setForces?.(!layer.toolsState?.().forcesOn);
-			case "grow": return layer?.growSceneToFit?.();
-			case "undo": return layer?.stepHistory?.("back");
-			case "redo": return layer?.stepHistory?.("forward");
-			case "add": return layer?.addSomeone?.();
+			case "tool": return layer?.pickTool(button.dataset.relmapTool);
+			case "forces": return layer?.setForces(!layer.toolsState().forcesOn);
+			case "grow": return layer?.growSceneToFit();
+			case "undo": return layer?.stepHistory("back");
+			case "redo": return layer?.stepHistory("forward");
+			case "add": return layer?.addSomeone();
 			default: return undefined;
 		}
 	}
@@ -170,14 +172,13 @@ export class SceneToolsWindow extends RelmapDialog {
 		if (!stepped) return;
 		const { key, was, next } = stepped;
 		if (next[key] === was[key]) return;
-		this._announce(format("RELMAP.weightNow", { name: localize(`RELMAP.weights.${key}.name`), pct: next[key] }));
+		this._announce(weightNowWords(key, next[key]));
 		const root = this._root;
 		if (root) paintWeightDials(root, next);
 	}
 
 	_announce(message) {
-		const live = this._root?.querySelector(".relmap-live");
-		if (live) live.textContent = message;
+		announce(this._root, message);
 	}
 
 	/**
@@ -192,7 +193,7 @@ export class SceneToolsWindow extends RelmapDialog {
 		const state = this._sceneState();
 		if (!state.doc) { this.close(); return; }
 		if (state.key !== this._renderedFor) { this.render(false); return; }
-		this._watchHistory();
+		this._watchHistory(state);
 		this.paint(state);
 	}
 
@@ -200,10 +201,9 @@ export class SceneToolsWindow extends RelmapDialog {
 	paint(state = this._sceneState()) {
 		const root = this._root;
 		if (!root) return;
+		const buttons = [...root.querySelectorAll("[data-relmap-action='tool']")];
 		for (const tool of state.tools) {
-			const button = [...root.querySelectorAll("[data-relmap-action='tool']")]
-				.find(el => el.dataset.relmapTool === tool.name);
-			button?.setAttribute("aria-pressed", String(!!tool.pressed));
+			buttons.find(el => el.dataset.relmapTool === tool.name)?.setAttribute("aria-pressed", String(!!tool.pressed));
 		}
 		root.querySelector("[data-relmap-action='forces']")?.setAttribute("aria-pressed", String(!!state.forcesOn));
 		const box = root.querySelector("[data-relmap-action='hidelabels']");
@@ -212,27 +212,16 @@ export class SceneToolsWindow extends RelmapDialog {
 		this._paintHistory(state);
 	}
 
-	/** Undo and Redo, as the window's pair says them (`paintHistoryButton`), standing down for Arrange. */
+	/** Undo and Redo, as the window's pair says them (`paintHistoryPair`), standing down for Arrange. */
 	_paintHistory(state = this._sceneState()) {
-		const root = this._root;
-		if (!root || !state.doc) return;
-		const history = historyFor(state.doc);
-		const forced = state.forcesOn ? localize("RELMAP.forces.noUndo") : "";
-		paintHistoryButton(root.querySelector("[data-relmap-action='undo']"), {
-			can: !forced && history.canUndo, what: history.undoLabel, way: "back", said: forced, tip: false,
-		});
-		paintHistoryButton(root.querySelector("[data-relmap-action='redo']"), {
-			can: !forced && history.canRedo, what: history.redoLabel, way: "forward", said: forced, tip: false,
-		});
+		if (!state.doc) return;
+		// No hover tooltip here, only the spoken name: this window shows none.
+		paintHistoryPair(this._root, historyFor(state.doc), { forced: !!state.forcesOn, tip: false });
 	}
 
 	/** The board's history, listened to, so an edit made anywhere relights Undo here. */
-	_watchHistory() {
-		const doc = this._sceneState().doc;
-		const history = doc ? historyFor(doc) : null;
-		if (this._watching?.history === history) return;
-		this._watching?.stop();
-		this._watching = history ? { history, stop: history.subscribe(() => this._paintHistory()) } : null;
+	_watchHistory(state = this._sceneState()) {
+		this._watching = watchHistory(this._watching, state.doc ? historyFor(state.doc) : null, () => this._paintHistory());
 	}
 
 	async close(options = {}) {
@@ -268,7 +257,3 @@ export function closeSceneTools() {
 	return open?.close();
 }
 
-/** The window, while it is open (for the tests and the harness). */
-export function sceneToolsWindow() {
-	return open;
-}

@@ -22,6 +22,8 @@ import { ownRule, readCss, readRepo } from "../fakes/css.js";
 
 const CSS = readCss();
 const HBS = readRepo("templates/dialogs/relationship-map.hbs");
+/** One dial, shared by the footer and Map tools. */
+const DIAL = readRepo("templates/dialogs/partials/relationship-map-dial.hbs");
 
 /** One rule's own declarations, comments stripped, so a negative assertion cannot be fooled by a
  * grouped prelude or by the prose above it. See tests/fakes/css.js. */
@@ -194,11 +196,8 @@ describe("where the three dials stand", () => {
 	// any more -- but the click handler still dispatches on this attribute, and a button without it
 	// is a button whose press returns at the first line of the handler.
 	it("keeps the attribute the click handler dispatches on", () => {
-		const dial = HBS.slice(
-			HBS.indexOf('<div class="relmap-heft-dial"'),
-			HBS.indexOf("{{/each}}", HBS.indexOf('<div class="relmap-heft-dial"')),
-		);
-		expect(dial.match(/data-relmap-action="weight"/g)).toHaveLength(3);
+		expect(DIAL).toMatch(/^<div class="relmap-heft-dial"/m);
+		expect(DIAL.match(/data-relmap-action="weight"/g)).toHaveLength(3);
 	});
 });
 

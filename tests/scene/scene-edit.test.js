@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { edgeNear, facesIn, outlineDistance, outlineNear, runDistance } from "../../module/scene/board-hits.js";
-import { groupFor, inksInUse, linkFor, personSave, tieInfo } from "../../module/relmap/relmap-edits.js";
+import { askLinkTarget, groupFor, inksInUse, linkFor, personFor, personSave, tieInfo } from "../../module/relmap/relmap-edits.js";
 import { SceneBars, canvasSurface } from "../../module/scene/scene-bars.js";
 
 const MODULE = "relationship-map-pwd";
@@ -72,14 +72,14 @@ describe("the edits a window and a Scene make the same way", () => {
 	it("tells the line bar who a line joins and where its words sit", () => {
 		const graph = { nodes: { a: { name: "Ann", x: 10 }, b: { name: "Bob", x: 90 } }, edges: { e: { a: "a", b: "b" } } };
 		const shape = { anchor: { left: 50, top: 50 }, curve: { from: 1 } };
-		const held = tieInfo(graph, shape, "e", (g, id) => g.nodes[id].name.toUpperCase());
-		expect(held.from).toEqual({ name: "ANN", x: 10 });
-		expect(held.to).toEqual({ name: "BOB", x: 90 });
+		const held = tieInfo(graph, shape, "e");
+		expect(held.from).toEqual({ name: "Ann", x: 10 });
+		expect(held.to).toEqual({ name: "Bob", x: 90 });
 		expect(held.at).toBe(shape.anchor);
 		expect(held.curve).toBe(shape.curve);
 		// A line the paint did not draw is one the bar lets go of.
-		expect(tieInfo(graph, null, "e", () => "")).toBeNull();
-		expect(tieInfo(graph, shape, "gone", () => "")).toBeNull();
+		expect(tieInfo(graph, null, "e")).toBeNull();
+		expect(tieInfo(graph, shape, "gone")).toBeNull();
 	});
 
 	it("writes a person bar's Save as one patch, worded by what it changed", () => {
@@ -103,6 +103,43 @@ describe("the edits a window and a Scene make the same way", () => {
 		const leaf = name => Object.entries(link.patch).find(([key]) => key.endsWith(`edges.${link.id}.${name}`))?.[1];
 		expect(leaf("a")).toBe("a");
 		expect(leaf("b")).toBe("b");
+	});
+
+	// The window's handle and the Scene's asked this in two copies; one question now, each view speaking
+	// in its own way (`notify`).
+	it("asks who to draw a line to out of everybody else, and says so when there is nobody", async () => {
+		const graph = { nodes: { a: { name: "Ann" }, b: { name: "Bo" }, c: { name: "Cy" } }, edges: {} };
+		const notify = vi.fn();
+		const pick = vi.fn(async () => "b");
+		expect(await askLinkTarget(graph, "a", { pick, notify })).toBe("b");
+		expect(pick).toHaveBeenCalledWith({
+			from: "Ann", options: [expect.objectContaining({ id: "b", name: "Bo" }), expect.objectContaining({ id: "c", name: "Cy" })],
+		});
+		// The chooser put away is nobody.
+		pick.mockResolvedValueOnce(null);
+		expect(await askLinkTarget(graph, "a", { pick, notify })).toBeNull();
+		expect(notify).not.toHaveBeenCalled();
+		pick.mockClear();
+		expect(await askLinkTarget({ nodes: { a: { name: "Ann" } } }, "a", { pick, notify })).toBeNull();
+		expect(notify).toHaveBeenCalledWith("info", game.i18n.localize("RELMAP.nobodyToLink"));
+		// From somebody no longer on the board: nothing asked, nothing said.
+		expect(await askLinkTarget(graph, "gone", { pick, notify })).toBeNull();
+		expect(pick).not.toHaveBeenCalled();
+		expect(notify).toHaveBeenCalledTimes(1);
+	});
+
+	// A board has each actor on it once, whichever view the actor is dropped on.
+	it("seats an actor dropped on the board, and refuses one already on it, saying so", () => {
+		const graph = { nodes: { a: { uuid: "Actor.ann", name: "Ann", x: 10, y: 10 } }, edges: {} };
+		const notify = vi.fn();
+		const seated = personFor(graph, { uuid: "Actor.bo", name: "Bo", img: "" }, { left: 40, top: 50 }, { notify });
+		const leaf = name => Object.entries(seated.patch).find(([key]) => key.endsWith(`.${name}`))?.[1];
+		expect([leaf("uuid"), leaf("x"), leaf("y")]).toEqual(["Actor.bo", 40, 50]);
+		expect(notify).not.toHaveBeenCalled();
+		expect(personFor(graph, { uuid: "Actor.ann", name: "Ann" }, { left: 40, top: 50 }, { notify })).toBeNull();
+		expect(notify).toHaveBeenCalledWith("info", expect.stringContaining("Ann"));
+		// Refused without a word where the view hands over no way to say it.
+		expect(personFor(graph, { uuid: "Actor.ann", name: "Ann" }, { left: 40, top: 50 })).toBeNull();
 	});
 
 	it("puts a new group in the first colour no other group on the board wears", () => {
@@ -158,6 +195,16 @@ describe("the bars over a Scene's canvas", () => {
 		expect(bars.overlay(graph).edges.e.label).toBe("old");
 	});
 
+	// The person bar's change, shown on that person alone (the layer's `sayPerson`), not a whole repaint.
+	it("show a person bar's change on the person that bar holds", () => {
+		const host = { plan: () => null, frame: () => null, repaint: vi.fn(), sayPerson: vi.fn() };
+		const bars = new SceneBars(host);
+		bars.person = { id: "a" };
+		bars.personDraft.preview("a", { fields: { subtitle: "Squire" } });
+		expect(host.sayPerson).toHaveBeenCalledWith("a");
+		expect(host.repaint).not.toHaveBeenCalled();
+	});
+
 	it("take hold of a line drawn a moment ago on the first paint that has it in", () => {
 		const bars = new SceneBars({ plan: () => null, frame: () => null });
 		bars.openTie = vi.fn();
@@ -174,7 +221,7 @@ describe("the bars over a Scene's canvas", () => {
 
 	it("are a layer wearing the window's classes, just over the canvas, with the window's own bars in it", async () => {
 		const host = {
-			plan: () => null, frame: () => null, canEdit: () => true, grounds: () => null,
+			plan: () => null, frame: () => null, canEdit: () => true,
 			doc: () => null, entry: () => null, graph: () => null, stored: () => null,
 		};
 		const canvasEl = document.createElement("canvas");
@@ -186,7 +233,14 @@ describe("the bars over a Scene's canvas", () => {
 			expect(canvasEl.nextElementSibling).toBe(bars.root);
 			expect(bars.root.classList.contains("relmap-window")).toBe(true);
 			expect(bars.root.classList.contains("relmap-scene-bars")).toBe(true);
-			const view = bars.root.querySelector(".relmap-view");
+			// The window template's root, so its `.relmap …` rules reach these bars; and in it a
+			// room of the layer's own, never the board's viewport, whose look would have to be undone.
+			const map = bars.root.querySelector(":scope > .relmap");
+			expect(map).not.toBeNull();
+			expect(bars.root.querySelector(".relmap-view")).toBeNull();
+			const view = map.querySelector(":scope > .relmap-scene-room");
+			// And the bars are handed that room as the box they are kept in.
+			for (const bar of bars.bars) expect(bar._view).toBe(view);
 			for (const sel of [".relmap-tiebar", ".relmap-groupbar", ".relmap-personbar", ".relmap-forcebar"]) {
 				expect(view.querySelector(sel)).not.toBeNull();
 			}
@@ -287,7 +341,7 @@ describe("the boards' strip over a Scene", () => {
 		document.body.append(canvasEl);
 		const goToBoard = vi.fn();
 		const bars = new SceneBars({
-			plan: () => null, frame: () => null, canEdit: () => true, grounds: () => null, goToBoard,
+			plan: () => null, frame: () => null, canEdit: () => true, goToBoard,
 			doc: () => null, entry: () => null, graph: () => null, stored: () => null,
 		});
 		try {

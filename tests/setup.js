@@ -69,6 +69,13 @@ Handlebars.registerHelper("escapeHtml", value => escHtml(value));
 
 const _templates = new Map();
 
+// The partials a template pulls in by name, registered as Foundry's `loadTemplates` registers them: under
+// their own path (relationship-map.js `TEMPLATES`). The weight dial is drawn by the map window's footer
+// and by Map tools beside a Scene.
+for (const file of ["templates/dialogs/partials/relationship-map-dial.hbs"]) {
+	Handlebars.registerPartial(`modules/relationship-map-pwd/${file}`, fs.readFileSync(path.join(_systemRoot, file), "utf8"));
+}
+
 global.renderTemplate = (templatePath, data) => {
 	// "modules/relationship-map-pwd/templates/…" is how Foundry addresses a module file; here it is a path
 	// relative to the repo root.

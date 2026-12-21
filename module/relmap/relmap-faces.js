@@ -26,6 +26,16 @@ export function changedSavedFace(changed) {
 }
 
 /**
+ * Whether an actor update touched anything a face on a board SHOWS: the name or the picture. Every view
+ * that draws faces asks this before it repaints, the window and a Scene showing the board alike, so the
+ * two cannot come to answer it differently. Pinned in tests/relmap/relmap-faces.test.js and
+ * tests/scene/board-layer.test.js.
+ */
+export function changedFace(changed) {
+	return changedSavedFace(changed);
+}
+
+/**
  * Every board in the world: each map's pages, and a version 1 map's own entry, whose flag is its board.
  * Hidden boards included, because the copy on a hidden board goes stale just the same.
  */

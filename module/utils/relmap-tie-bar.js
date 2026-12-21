@@ -325,6 +325,7 @@ export class RelmapTieBar extends RelmapBoardBar {
 	 * @param {object} handlers
 	 * @param {Function} handlers.surface   `() => ZoomPanSurface|null` — asked rather than held,
 	 *                   because a re-render builds a new one and this bar outlives that.
+	 * @param {HTMLElement} [handlers.view]  the element the bar is kept inside (RelmapBoardBar).
 	 * @param {Function} handlers.tieAt     `id => {edge, from, to, at}|null` — everything about one
 	 *                   line as it stands RIGHT NOW: its stored fields, the two people's names, and
 	 *                   where on the board (in percentages) the bar should sit. Null when the line
@@ -360,7 +361,7 @@ export class RelmapTieBar extends RelmapBoardBar {
 	 *                   more thing every test of this file has to stub.
 	 */
 	constructor(root, {
-		surface, tieAt, onField, onSaying, onRub, onPicked, onNudged, inksInUse,
+		surface, view, tieAt, onField, onSaying, onRub, onPicked, onNudged, inksInUse,
 		canEdit = () => true,
 	} = {}) {
 		// NO `spacing`: this bar chooses its own seat (`_seat`), off the whole of its line.
@@ -369,7 +370,7 @@ export class RelmapTieBar extends RelmapBoardBar {
 			press: "relmap-tie",
 			writing: { field: "words", key: "label" },
 			held: TIE_DEFERRED,
-		}, { surface, onField, onPicked, canEdit });
+		}, { surface, view, onField, onPicked, canEdit });
 		this._tieAt = tieAt ?? (() => null);
 		this._onSaying = onSaying ?? (() => {});
 		this._onRub = onRub ?? (() => {});
@@ -1462,28 +1463,6 @@ export class RelmapTieBar extends RelmapBoardBar {
 		const edge = this._tieAt(this.id)?.edge ?? {};
 		const ink = edge.ink || RELMAP_INK_DEFAULT;
 		return normalizeHex(ink) || resolveInkHex(ink, this.el) || "#000000";
-	}
-
-	/**
-	 * The caption this bar is floating over has been dragged along its own line: come with it.
-	 *
-	 * ⚠ NOT `refresh`, WHICH IS THE OTHER WAY THE BAR LEARNS A LINE HAS MOVED. That one is for a
-	 * REPAINT — it re-reads the tie, repaints every control on the bar, re-marks the stroke and
-	 * re-aims an open palette, all of which are right after the markup has been replaced and all of
-	 * which are far too much to do sixty times a second. A slide changes exactly one thing about
-	 * this bar: where it points. So this is the anchor and `place`, which is the same pair of steps
-	 * a pan of the whole board makes.
-	 *
-	 * ⚠ AND THE ANCHOR IS KEPT, not merely used. A pan that arrived after this would otherwise put
-	 * the bar back over the spot the caption has left.
-	 *
-	 * The id is checked because a slide is a gesture on one line and this bar may be holding
-	 * another: the reader can take hold of one line and then drag the words of a second.
-	 */
-	slideTo(id, at) {
-		if (!this.isOpen || !at || this.id !== id) return;
-		this._at = at;
-		this.place();
 	}
 
 	/**

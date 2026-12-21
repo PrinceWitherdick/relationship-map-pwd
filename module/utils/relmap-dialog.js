@@ -1,5 +1,5 @@
 import { FrontOnOpen } from "./front-on-open.js";
-import { hostGuest, isDetaching, notifyNear, placeGuest, readerWindow, releaseHost } from "./detached-window.js";
+import { DetachableWindow, notifyNear } from "./detached-window.js";
 
 // Minimum gap between progress re-renders. A long job reports once per document — a seeded
 // world has several hundred — and each render is a full getData + template + setPosition;
@@ -26,7 +26,7 @@ const PROGRESS_RENDER_MS = 150;
 // Through the namespace where this core has one: v13 and v14 warn about the bare global.
 const ApplicationV1 = globalThis.foundry?.appv1?.api?.Application ?? globalThis.Application;
 
-export class RelmapDialog extends ApplicationV1 {
+export class RelmapDialog extends DetachableWindow(ApplicationV1) {
 	constructor(options = {}) {
 		super(options);
 		this._frontOnOpen = new FrontOnOpen(this);
@@ -37,8 +37,6 @@ export class RelmapDialog extends ApplicationV1 {
 		// renderThrottled bookkeeping; inert until a subclass calls it.
 		this._throttledRenderAt = 0;
 		this._throttledRenderTimer = null;
-		// The detached browser window this one is in, while it is in one; see utils/detached-window.js.
-		this._relmapHost = null;
 	}
 
 	// Throttled re-render, for a dialog fed by a per-document progress stream. A trailing
@@ -154,11 +152,8 @@ export class RelmapDialog extends ApplicationV1 {
 	get _followsReader() { return true; }
 
 	async _render(force, options) {
-		// Asked BEFORE the render, while the press that opened this is still the last thing that
-		// happened; and only as it opens, since a window already somewhere stays there.
-		const guestIn = this.rendered || this._relmapHost || !this._followsReader ? null : readerWindow();
+		// Put into the reader's detached window, if it follows them there, by `DetachableWindow`.
 		await super._render(force, options);
-		if (guestIn && this.rendered && !this._relmapHost) hostGuest(this, guestIn);
 		this._frontOnOpen.apply();
 		this._settleContent();
 		// Auto-height dialogs re-fit their height after each render so the window hugs the
@@ -171,85 +166,14 @@ export class RelmapDialog extends ApplicationV1 {
 		this._frontOnOpen.start();
 	}
 
-	/**
-	 * Placed by core in the main window, or by us in a detached one.
-	 *
-	 * A window that owns its detached window fills it, so there is nothing to place, and the position
-	 * core holds stays the one it had in the main window: what it goes back to when it is re-attached,
-	 * and what a reload reopens it at. A dialog standing in somebody else's is centred in it.
-	 */
-	setPosition(position = {}) {
-		const host = this._relmapHost;
-		if (!host) return super.setPosition?.(position);
-		if (host.primary) return this.position;
-		return placeGuest(this, position);
-	}
-
-	/**
-	 * Not in a detached window, where there is no workspace to fold it down into, nor on its way to one
-	 * (`isDetaching` says how a fold gets asked for then).
-	 */
-	async minimize() {
-		if (this._relmapHost || isDetaching(this)) return;
-		return super.minimize?.();
-	}
-
-	/** In a detached window, raising it means raising that window. */
-	async maximize() {
-		if (this._relmapHost) { this._relmapHost.win.focus?.(); return; }
-		return super.maximize?.();
-	}
-
-	/**
-	 * In a detached window, raising it means raising that window.
-	 *
-	 * ⚠ AND NOTHING MORE FOR THE WINDOW THAT FILLS IT. Core raises a window on every press inside it
-	 * (Draggable's `pointerdown`), and a map raised over the sheet or the question it had just opened
-	 * in its own browser window would bury them behind a board as big as the window, with no title bar
-	 * of theirs left to reach. It stays beneath everything else there (styles: `.relmap-detached`), as
-	 * core keeps a detached window's own primary ApplicationV2 (application.mjs `bringToFront`).
-	 */
-	bringToTop() {
-		this._relmapHost?.win.focus?.();
-		if (this._relmapHost?.primary) return undefined;
-		return super.bringToTop?.();
-	}
-
-	/**
-	 * Whether this close is core's Escape, pressed somewhere this window is not.
-	 *
-	 * Core's dismiss key closes every window open (client-keybindings.mjs), and it listens on the MAIN
-	 * window only, so for a window in a detached one it is always a key pressed somewhere else: on the
-	 * canvas, to let go of a token, with the map popped out onto the other screen precisely so it
-	 * stays open beside the table. Such a window is closed by its own Close or by its browser window
-	 * closing. A GUEST dialog is also put away by an Escape pressed inside it (`hostGuest` in
-	 * utils/detached-window.js); a popped-out MAP is not, since the board takes Escape for its own
-	 * (letting go of a drag, a bar, a half-drawn line) and nothing there closes the map on it.
-	 */
-	_isEscapeFromElsewhere(options) {
-		return !!options?.closeKey && !!this._relmapHost;
-	}
-
 	async close(options = {}) {
 		if (this._isEscapeFromElsewhere(options)) return;
 		this._frontOnOpen.stop();
 		this._cancelThrottledRender();
-		// AT ONCE, NOT WITH CORE'S SLIDE, for a window that owns its detached window or whose detached
-		// window has gone: the browser window closing is all the leaving there is to see, and a slide on
-		// a page that has been shut is not something to count on finishing -- one that never did would
-		// leave this window CLOSING for good. Core's close removes the element only at the end of the
-		// slide, so without it the element is removed here.
-		const host = this._relmapHost;
-		const instant = !!host && (host.primary || host.win.closed || !!host.lost);
-		const el = instant ? (this.element?.[0] ?? null) : null;
 		try {
-			return await super.close(instant ? { ...options, animate: false } : options);
+			// At once rather than with core's slide where it stands in a detached window (`DetachableWindow`).
+			return await super.close(options);
 		} finally {
-			// Only once it has actually shut: core ignores a close that lands mid-render.
-			if (host && this._state === this.constructor.RENDER_STATES?.CLOSED) {
-				el?.remove();
-				releaseHost(this);
-			}
 			// A close without finishing (Cancel, Escape, X) resolves an open promise() to null.
 			// Settled in a finally, AFTER super.close() has run: a caller queueing a follow-up
 			// dialog behind this one gets the floor rather than talking over the fade-out, and a

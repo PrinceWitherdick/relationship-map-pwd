@@ -99,6 +99,11 @@ export function boardMetrics(people) {
 	return sheetFor(RELMAP_BOARD_WIDTH * Math.sqrt(n / RELMAP_BOARD_HOLDS));
 }
 
+/** The sheet a board's graph gets: `boardMetrics` for the people on it. */
+export function boardMetricsOf(graph) {
+	return boardMetrics(Object.keys(graph?.nodes ?? {}).length);
+}
+
 /**
  * A portrait's diameter, in board pixels at 1:1.
  *
@@ -207,8 +212,12 @@ const TRIM_REFINE = 8;
 // a shared import would tie two of them together for four characters.)
 export const ratioOf = aspect => (Number(aspect) > 0 ? Number(aspect) : 1);
 
-/** A quadratic Bezier on one axis. Spelled out once, for the same reason route-path.js does. */
-const quadAt = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
+/**
+ * A quadratic Bezier on one axis. Spelled out once, for the same reason arrowhead.js does, and
+ * exported for the Scene's board, whose hit tests and dashes walk the same curves in board pixels
+ * (module/scene/board-hits.js `runAt`).
+ */
+export const quadAt = (a, b, c, t) => (1 - t) * (1 - t) * a + 2 * (1 - t) * t * b + t * t * c;
 
 /** Its slope at `t`, unnormalized. */
 const quadSlope = (a, b, c, t) => 2 * (1 - t) * (b - a) + 2 * t * (c - b);

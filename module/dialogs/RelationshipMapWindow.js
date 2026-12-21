@@ -23,7 +23,7 @@ import { openOrFocus } from "../utils/open-or-focus.js";
 import { openingSize } from "../utils/opening-size.js";
 import { getDragEventData, renderTemplate } from "../utils/foundry-compat.js";
 import { openLinkedActorSheet } from "../utils/actor-link.js";
-import { personOnBoard } from "../utils/portrait.js";
+import { nameOnBoard, personOnBoard } from "../utils/portrait.js";
 import { format, localize } from "../utils/i18n.js";
 import { MODULE_ID } from "../module-id.js";
 import { ZoomPanSurface } from "../utils/zoom-pan-surface.js";
@@ -31,38 +31,39 @@ import { groupPressed, pressStartsBox, pressStartsDraw, wireRelmapDrag } from ".
 import {
 	RELMAP_BOARD_ASPECT, RELMAP_CAPTION_FLOOR_PX, RELMAP_CAPTION_PX,
 	RELMAP_HEAD_PX, ROUTE_HEAD_PATH, ROUTE_HEAD_VIEWBOX,
-	bandPath, boardBounds, boardMetrics,
+	bandPath, boardBounds, boardMetricsOf,
 	captionRoomPx, captionSize, clampReach,
-	edgeLabelAnchor, freeSpot, groupCorners, groupShapes, groupsInside, pxOf,
+	edgeLabelAnchor, groupCorners, groupShapes, groupsInside, pxOf,
 	seatAlong,
 } from "../utils/relmap-geometry.js";
 import {
 	RELMAP_DASH_DEFAULT, RELMAP_FLAG, RELMAP_SIDE_DEFAULT, RELMAP_SEAT_MIN,
 	dropEdgePatch, dropGroupPatch, dropNodePatch, edgePatch, fanIndexes,
-	groupMembersPatch, pruneDeadPatch, readSeat, seatArrivals, takenSpots, withSpots,
+	groupMembersPatch, pruneDeadPatch, readSeat, withSpots,
 } from "../relmap/relmap-store.js";
 import { boardGrounds, inkPaint } from "../relmap/relmap-ink.js";
 import { rememberBoard } from "../relmap/relmap-last.js";
 import {
-	RELMAP_WEIGHTS, RELMAP_WEIGHT_BASE, RELMAP_WEIGHT_MAX, RELMAP_WEIGHT_MIN, RELMAP_WEIGHT_SPLIT, RELMAP_WEIGHT_STEP,
-	boardRootStyle, getWeights, setWeights, weightScales,
+	RELMAP_WEIGHTS, boardRootStyle, getWeights, weightScales,
 } from "../relmap/relmap-weights.js";
 import {
-	applyRemembered, flushHeldEdits, forgetHistory, historyFor, holdEditsBack, sayStep, stepDoneWords,
+	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightNowWords, weightRuns,
+} from "../relmap/relmap-footer.js";
+import {
+	forgetHistory, historyFor, holdEditsBack, stepBoard, stepDoneWords, writeToBoard,
 } from "../relmap/relmap-history.js";
 import { RelmapTieBar } from "../utils/relmap-tie-bar.js";
-import { barWords, paintDial, paintPull } from "../relmap/relmap-bar-words.js";
+import { barWords, paintPull, pullNowWords } from "../relmap/relmap-bar-words.js";
 import {
-	PersonDraft, barHandlers, groupFor, groupResize, groupResizeState, groupResizeWrite, groupsResized,
-	linkFor, movesPatch, onBoard, ontoGone, personFor, personInfo, tieInfo,
+	PersonDraft, askLinkTarget, barHandlers, groupFor, groupResize, groupResizeState, groupResizeWrite, groupsResized,
+	linkFor, movesPatch, onBoard, peopleFor, personFor, personInfo, tieInfo,
 } from "../relmap/relmap-edits.js";
 import { RelmapGroupBar } from "../utils/relmap-group-bar.js";
 import { chipPaint, chipPillHtml } from "../utils/relmap-chip-pill.js";
 import { measuringContext } from "../utils/measuring-canvas.js";
 import { cutForCaption, edgeShapes, fitCaption } from "../utils/relmap-edges.js";
-import { seatPatch } from "../relmap/relmap-dead.js";
 import {
-	applyPatch, canDeleteRelationshipMap, canEditRelationshipMap, canHideMapPages, createMapPage,
+	canDeleteRelationshipMap, canEditRelationshipMap, canHideMapPages, createMapPage,
 	deleteMapPage, deleteRelationshipMap,
 	ensureFirstMapPage, getMapPage, isMapPageHidden, listMapPages,
 	mapPageName, moveMapPage, readGraph, relationshipMapName, renameMapPage, renameRelationshipMap,
@@ -70,7 +71,8 @@ import {
 } from "../relmap/relmap-doc.js";
 import { chooseRelationshipMap } from "../relmap/relmap-make.js";
 import { RelmapPersonBar } from "../utils/relmap-person-bar.js";
-import { changedSavedFace, everyBoard, writeBoards } from "../relmap/relmap-faces.js";
+import { changedFace, everyBoard, writeBoards } from "../relmap/relmap-faces.js";
+import { RELMAP_SYNC_DEBOUNCE_MS } from "../relmap/relmap-sync.js";
 import { actsForDocument } from "../utils/primary-gm.js";
 import { touchesFlag } from "../utils/touches-flag.js";
 import { cropPictureBlob, pictureFileName, savePictureFile, takeBoardPicture } from "../utils/board-picture.js";
@@ -78,8 +80,8 @@ import { askPictureCrop } from "./picture-crop.js";
 import { pickPersonToAdd, pickPersonToLink } from "./RelationshipLinkDialog.js";
 import { promptForText } from "./content-picker.js";
 import { createPerson } from "../utils/create-person.js";
-import { addSomeone, makeSomeone } from "./add-someone.js";
-import { attachApp, canDetach, detachApp, hereRenderOptions, hostWindow, notifyNear } from "../utils/detached-window.js";
+import { addSomeone, spotForOne } from "./add-someone.js";
+import { attachApp, canDetach, detachApp, hostWindow, notifyNear } from "../utils/detached-window.js";
 import {
 	ForcesSession, getPull, stepPull,
 } from "../relmap/relmap-forces.js";
@@ -113,9 +115,6 @@ function elementWith(root, attr, value) {
 	}
 	return null;
 }
-
-/** How long a burst of remote writes is allowed to coalesce before the board repaints. */
-const SYNC_DEBOUNCE_MS = 50;
 
 /**
  * What one wheel notch multiplies the board's zoom by, and it is DELIBERATELY GENTLER than the
@@ -217,32 +216,6 @@ const BOARD_CONTROLS =
  */
 const BOARD_MENUS = ".relmap-tiebar, .relmap-groupbar, .relmap-personbar, .relmap-forcebar";
 
-/**
- * ONE GLYPH APIECE FOR THE CORNER OVER THE BOARD, and each is a picture of the thing it resizes
- * rather than of the act of resizing it: a solid triangle, a plain rule, a letter.
- *
- * ⚠ SIMPLE SHAPES ON PURPOSE. These are painted at about fourteen pixels in a strip that fades
- * under the pointer, and a busy glyph at that size reads as a smudge -- which is the one thing the
- * corner exists to fix. Each of the three has to be recognisable at a glance and, more to the
- * point, apart from the other two.
- *
- * Here rather than in `languages/en.json` for the reason every other icon in this window is: an
- * icon is not a translation.
- */
-const WEIGHT_ICONS = Object.freeze({
-	head: "fas fa-play",
-	// ⚠ A DIAGONAL AND NOT A RULE, which was the first answer and was wrong for a reason no
-	// amount of staring at the code would have shown: the button immediately to its right is the
-	// one that makes this weight SMALLER, and it wears a minus. A horizontal rule beside a minus
-	// sign is the same shape twice, a few pixels apart, in a strip the size of a postage stamp. A
-	// slash is unmistakably not an operator, and it is also what a line on this board actually
-	// looks like -- the strokes run corner to corner between faces, never flat.
-	line: "fas fa-slash",
-	word: "fas fa-font",
-	// A PERSON AND A TAG, because what this dial moves is the writing under a face -- the name and
-	// the label under it -- and not the writing along a line, which the `fa-font` beside it has.
-	name: "fas fa-user-tag",
-});
 
 /**
  * WHAT EACH BUTTON ON THE BAR DOES, AND WHETHER IT IS AN EDIT.
@@ -298,93 +271,6 @@ const TOOLS = Object.freeze({
 	pagerename: { needsEdit: true, run: app => app._renamePage() },
 	pagedelete: { needsEdit: true, run: app => app._removePage() },
 });
-
-/**
- * Undo or Redo, told what a press would do: the window's pair and the Scene's Map tools' pair.
- *
- * @param {HTMLButtonElement|null} button
- * @param {{can: boolean, what: string, way: "back"|"forward", said?: string}} state  `said`: a reason it
- *        stands down that is not an empty history (Arrange, for one). `tip: false`: no hover tooltip,
- *        only the spoken name (the Map tools window shows none).
- */
-export function paintHistoryButton(button, { can, what, way, said: why = "", tip = true }) {
-	if (!button) return;
-	button.disabled = !can;
-	const said = why || (can
-		? format(`RELMAP.history.${way}Hint`, { what })
-		: localize(`RELMAP.history.${way}Nothing`));
-	// AS TEXT: `what` is the reader's own change, and it carries names anybody at the table can type
-	// ("taking Ordga off"). Core draws a plain `data-tooltip` as HTML.
-	if (tip) button.dataset.tooltipText = said;
-	else delete button.dataset.tooltipText;
-	button.setAttribute("aria-label", said);
-}
-
-/**
- * The dials, as the footer and the Scene's Map tools both draw them (`relmapDial` in either template).
- * See `RelationshipMapWindow#_weightDials` for why there is one builder.
- */
-export function weightDials(weights = getWeights()) {
-	return RELMAP_WEIGHTS.map(key => {
-		const pct = weights[key];
-		const name = localize(`RELMAP.weights.${key}.name`);
-		return {
-			key,
-			pct,
-			name,
-			icon: WEIGHT_ICONS[key],
-			// ⚠ ONE HINT PER DIAL AND A NAME PER BUTTON. Three tooltips each explaining that this is the
-			// reader's own and touches nobody else's board would be the same paragraph three times over on
-			// one line of a footer; what each dial needs to say for itself is which of the three it is.
-			hint: localize(`RELMAP.weights.${key}.hint`),
-			up: format("RELMAP.weightUp", { name }),
-			down: format("RELMAP.weightDown", { name }),
-			// THE READOUT IS THE WAY BACK, and it says so rather than being a number that mysteriously
-			// responds to a click. Dead at the base, where there is nowhere to go.
-			reset: format("RELMAP.weightReset", { name, pct: RELMAP_WEIGHT_BASE }),
-			now: format("RELMAP.weightNow", { name, pct }),
-			atBase: pct === RELMAP_WEIGHT_BASE,
-			atMax: pct === RELMAP_WEIGHT_MAX,
-			atMin: pct === RELMAP_WEIGHT_MIN,
-		};
-	});
-}
-
-/** The dials in the two runs either side of the rule (and the captions box): see `_weightRuns`. */
-export function weightRuns(weights = getWeights()) {
-	const dials = weightDials(weights);
-	const cut = dials.findIndex(dial => dial.key === RELMAP_WEIGHT_SPLIT) + 1;
-	return { weightsBefore: dials.slice(0, cut), weightsAfter: dials.slice(cut) };
-}
-
-/**
- * A press on one dial, from any view: one step lighter or heavier, or (a step of 0, the readout) back
- * to the base. Answers the record before and after, or null for a press that is not on a dial.
- *
- * Writing the setting is all a view has to do to be redrawn: every open window and the Scene follow it
- * (`followWeights`, and the Scene's `LOOK_SETTINGS`).
- */
-export function stepWeight(button) {
-	const key = button?.dataset?.relmapWeight;
-	if (!RELMAP_WEIGHTS.includes(key)) return null;
-	const step = Number(button.dataset.relmapStep) || 0;
-	const was = getWeights();
-	// A STEP OF ZERO IS THE READOUT, and the readout is the way back to the base. Written as a step
-	// rather than as a third action because it is the same question about the same one of the three.
-	const want = step === 0 ? RELMAP_WEIGHT_BASE : was[key] + step * RELMAP_WEIGHT_STEP;
-	return { key, was, next: setWeights({ [key]: want }) };
-}
-
-/** One dial's readout and its two arrows, told where the record now stands (`paintDial`). */
-export function paintWeightDials(root, weights = getWeights()) {
-	for (const key of RELMAP_WEIGHTS) {
-		const pct = weights[key];
-		paintDial(root, `[data-relmap-weight="${key}"]`, {
-			pct, min: RELMAP_WEIGHT_MIN, max: RELMAP_WEIGHT_MAX, base: RELMAP_WEIGHT_BASE,
-			now: format("RELMAP.weightNow", { name: localize(`RELMAP.weights.${key}.name`), pct }),
-		});
-	}
-}
 
 /**
  * The footer's tools that ARM the board rather than act at once, by the button's action, and the class
@@ -826,7 +712,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			forcesLabel: localize("RELMAP.forces.tool"),
 			forcesHint: localize("RELMAP.forces.toolHint"),
 			// EVERY WORD ON THE FOUR BARS OVER THE BOARD, shared with the Scene's (relmap/relmap-bar-words.js).
-			...barWords({ grounds, pull: getPull() }),
+			...barWords({ grounds }),
 			// ⚠ THE VISIBLE NAMES ONLY. What each of these two can actually do, and what it would
 			// take back, is written onto the elements by `_paintHistory` — the history is this
 			// reader's own and is not part of the document a render was built from. They come up
@@ -838,12 +724,12 @@ export class RelationshipMapWindow extends RelmapDialog {
 			labelsLabel: localize("RELMAP.hideLabels"),
 			labelsHint: localize("RELMAP.hideLabelsHint"),
 			// ── The three dials on the footer ──────────────────────────────────────────
-			// HOW HEAVILY THIS READER WANTS IT DRAWN, in three dials. See `_weightDials`, and
+			// HOW HEAVILY THIS READER WANTS IT DRAWN, in three dials. See `weightDials`, and
 			// relmap/relmap-weights.js for why this is the reader's own and not the map's.
 			weightGroup: localize("RELMAP.weightGroup"),
 			// IN TWO RUNS, the names dial and then the line's three, with the rule and the captions
 			// box between them in the template. See `RELMAP_WEIGHT_SPLIT`.
-			...this._weightRuns(),
+			...weightRuns(),
 			// ⚠ AND THE SAME THREE NUMBERS AS PROPERTIES ON THE ROOT, printed by the template
 			// rather than written by `_paintWeights` after the fact. `activateListeners` measures
 			// the captions the moment this markup lands (`_fitGapsToPaint` reads a real caption's
@@ -854,29 +740,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// `_paintChrome` writes back after a repaint. See `_chrome`.
 			...chrome,
 		};
-	}
-
-	/**
-	 * The three dials on the footer are built from these.
-	 *
-	 * ONE BUILDER, because there are two writers: this, for the markup a render lays down, and
-	 * `_paintWeights`, for the same three readouts after a press. They agree about the words by both
-	 * asking `RELMAP.weights.<key>.name` and about the numbers by both asking `getWeights`.
-	 *
-	 * THE ORDER IS `RELMAP_WEIGHTS`' OWN, which runs from the smallest mark on the board to the
-	 * largest -- a speck at the end of one line, a hair the length of the board, then words. See
-	 * there; it is the order a reader who has just found they cannot see something reaches in.
-	 */
-	_weightDials(weights = getWeights()) {
-		return weightDials(weights);
-	}
-
-	/**
-	 * The dials split where the footer draws its rule: up to and including `RELMAP_WEIGHT_SPLIT`, then
-	 * the rest. The template puts the rule and the captions box between the two.
-	 */
-	_weightRuns(weights = getWeights()) {
-		return weightRuns(weights);
 	}
 
 	/** The same three as an inline `style` for the board's root (`boardRootStyle`). */
@@ -914,7 +777,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			stored,
 			// THE SHEET GROWS WITH THE CAST, so a portrait's radius is not a constant: it is
 			// smaller, as a share of the board, on a board carrying more people.
-			board: boardMetrics(Object.keys(whole.nodes).length),
+			board: boardMetricsOf(whole),
 			// ⚠ HOW HEAVILY THIS READER WANTS THE BOARD DRAWN, and it belongs in the plan for
 			// exactly the reason everything else here does: the stylesheet paints the strokes, the
 			// heads and the writing at these weights, and the arithmetic has to arrive at the same
@@ -926,53 +789,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 		};
 	}
 
-	/**
-	 * Everybody on this map as rows for a chooser: by name, in name order.
-	 *
-	 * ONE BUILDER, and it stays one. This was written twice over -- once for "draw a line to whom"
-	 * and once for a chooser since removed -- and the two had already come apart: one listed the
-	 * STORED name in whatever order the flag came back in, the other the live actor's name sorted.
-	 * Somebody renamed on their sheet appeared under two different names in two lists on the same
-	 * board, and the unsorted one was in an order nothing could predict, which on a map of forty
-	 * people is a list you have to read all of.
-	 */
-	_peopleOnMap(graph) {
-		return Object.keys(graph?.nodes ?? {})
-			.map(id => this._personOnMap(graph, id))
-			// By name, then by id: two people can share a name, and object key order is not stable
-			// across a flag merge (see relmap-store.js `edgesBetween`).
-			.sort((a, b) => (a.name === b.name ? (a.id < b.id ? -1 : 1) : a.name < b.name ? -1 : 1));
-	}
-
-	/**
-	 * One person on this map as a chooser row: the id the board knows them by, what they are
-	 * called, and the sheet behind them where there is one.
-	 *
-	 * THE ACTOR IS PART OF THE ROW because the chooser sorts by it: the people picker offers the
-	 * lists by kind of actor, and a row that carried only a name would land everybody under "Everyone
-	 * else". Resolved ONCE here rather than by the name reader and again by the chooser.
-	 */
+	/** One person on this map: the id the board knows them by and `personOnBoard`, resolved once. */
 	_personOnMap(graph, id) {
 		return { id, ...personOnBoard(graph?.nodes?.[id]) };
-	}
-
-	/** What somebody on the map is called, for a sentence about them. The live actor wins where it
-	 * resolves, exactly as the portrait does, so a rename shows up here too. */
-	_nameOf(graph, id) {
-		return this._personOnMap(graph, id).name;
-	}
-
-	/**
-	 * How big this map's sheet is, and how small a portrait is on it, for the two callers that want
-	 * a clear spot and nothing else.
-	 *
-	 * STRAIGHT OFF THE GRAPH, not out of a plan. This used to be `this._plan(graph).board`, which
-	 * re-read the document and re-ran the visible-graph filter to reach a one-line measurement.
-	 * Both callers are an ADD (the button and a sidebar drop), and both want the sheet the WHOLE
-	 * cast is measured for -- not the one whatever this reader has put away leaves behind.
-	 */
-	_boardSize(graph = null) {
-		return boardMetrics(Object.keys((graph ?? readGraph(this.boardDoc))?.nodes ?? {}).length);
 	}
 
 	/**
@@ -981,7 +800,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * WHY IT IS WORTH KEEPING. `_plan` is not free — it normalizes the whole map through `readGraph`
 	 * — and its own doc-block records that building one four times per render was a cost that had to
 	 * be paid down. `activateListeners` needs two numbers out of the sheet
-	 * and was going back through `_boardSize()` for them, which reads the document again and
+	 * and was going back through a board-size helper for them, which read the document again and
 	 * rebuilds the whole plan: the fifth build, on the pass that had just finished the first.
 	 *
 	 * NOT A CACHE, and the difference matters. It is set by `getData` and TAKEN by the listeners
@@ -1050,7 +869,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const nodes = Object.entries(graph.nodes).map(([id, node]) => {
 			// The live actor wins where it resolves; the stored name and picture are the fallback
 			// that keeps somebody on the map after their actor is deleted or moved out of reach.
-			// Through `_personOnMap` (`personOnBoard`) and not spelled again here: that function's doc-block
+			// Through `_personOnMap` (`personOnBoard`) and not spelled again here: `peopleOnBoard`'s doc-block
 			// records what the split cost last time, which was one person under two different names
 			// in two lists on the same board.
 			// `gone` (`missing`) is READ TWICE below, and the two readings are a pair: it marks the face,
@@ -1235,7 +1054,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const outlines = groupShapes(graph, board, { wordScale: scales.word, unnamed });
 		this._drawn.groups = new Map(outlines.map(shape => [shape.id, shape]));
 		const groups = outlines.map(({ id, group, members, outline, words: named }) => {
-			const who = members.map(member => this._nameOf(graph, member)).join(", ");
+			const who = members.map(member => nameOnBoard(graph, member)).join(", ");
 			const said = format("RELMAP.groups.says", { name: named, who });
 			return {
 				id, ...inkPaint(group.ink, paint), d: outline.d,
@@ -1382,6 +1201,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._tieBar = new RelmapTieBar(root, {
 			...this._edits.tie,
 			surface: () => this._surface,
+			view,
 			tieAt: id => this._tieAt(id),
 			// THE KEYSTROKES THEMSELVES, WHICH ARE NOT A WRITE. What the reader is typing goes on
 			// the line, here, at once -- while the write above still waits out its delay so the
@@ -1400,6 +1220,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._groupBar = new RelmapGroupBar(root, {
 			...this._edits.group,
 			surface: () => this._surface,
+			view,
 			groupAt: id => this._groupAt(id),
 			onMembers: (id, way) => this._regroup(id, way),
 			onDrop: id => this._dropGroup(id),
@@ -1413,6 +1234,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._personBar = new RelmapPersonBar(root, {
 			...this._edits.person,
 			surface: () => this._surface,
+			view,
 			personAt: id => this._personAt(id),
 			onPreview: (id, change) => this._previewPerson(id, change),
 			onSave: (id, change) => this._savePerson(id, change),
@@ -1464,7 +1286,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			linkBand: (from, at, to) => this._linkBand(from, at, to),
 			// THE "DRAW LINES" TOOL: every face a handle while it is armed. See `_lineTool`.
 			linking: () => this._armedTool === "lines",
-			onLinkPicked: id => { if (id) this._announce(format("RELMAP.linePicked", { name: this._nameOf(readGraph(this.boardDoc), id) })); },
+			onLinkPicked: id => { if (id) this._announce(format("RELMAP.linePicked", { name: nameOnBoard(readGraph(this.boardDoc), id) })); },
 			onStopLinking: () => this._arm(null),
 			onOpen: id => this._openPerson(id),
 			// A LINE TAKEN HOLD OF, which is the bar and no longer a window: everything a line
@@ -1605,7 +1427,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 */
 	_wireSync() {
 		if (this._hooks.length) return;
-		const repaint = foundry.utils.debounce(() => this.sync(), SYNC_DEBOUNCE_MS);
+		const repaint = foundry.utils.debounce(() => this.sync(), RELMAP_SYNC_DEBOUNCE_MS);
 		// Registered and remembered in one breath, so that a hook added here cannot be forgotten in
 		// `close`. See `_hooks`.
 		const on = (name, handler) => {
@@ -1778,7 +1600,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			return onBoard(this._drawn?.graph ?? readGraph(this.boardDoc), uuid);
 		};
 		on("updateActor", (actor, changed) => {
-			if (!changedSavedFace(changed)) return;
+			if (!changedFace(changed)) return;
 			if (shown(actor)) repaint();
 		});
 		// Deleted, the face goes to its dashed "no longer in this world" look; restored by an undo, it
@@ -2954,7 +2776,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 
 	/** The pop-out button's words and glyph, for whichever way it would move the window now. */
 	_detachControl() {
-		return this._relmapHost
+		return this._detachedHost
 			? { label: localize("RELMAP.window.attach"), icon: "fa-solid fa-arrow-down-to-square" }
 			: { label: localize("RELMAP.window.detach"), icon: "fa-solid fa-arrow-up-right-from-square" };
 	}
@@ -2984,7 +2806,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * to the one it is in now (utils/detached-window.js says why that is not the same thing).
 	 */
 	_toggleDetached() {
-		if (this._relmapHost) {
+		if (this._detachedHost) {
 			attachApp(this);
 			this._paintDetachButton();
 			return this.render();
@@ -3007,7 +2829,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const scene = await showBoardOnScene(this.boardDoc ? this.entry : null, this.mapPage);
 		// PRESSED ON A MAP POPPED OUT (v14), the Scene is drawn on the main screen, behind the window the
 		// reader is looking at: that one is brought forward, where the browser lets a page do that.
-		if (scene && this._relmapHost) globalThis.window?.focus?.();
+		if (scene && this._detachedHost) globalThis.window?.focus?.();
 		return scene;
 	}
 
@@ -3343,70 +3165,38 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * @param {boolean} [options.remember]  whether this is a change to remember at all.
 	 * @param {{kind: "nodes"|"edges", id?: string, ids?: string[]}} [options.onto]  the one person or
 	 *        line a leaf write is about, where it is about one, or the several (`ids`) a group move is
-	 *        about. See below.
+	 *        about. See `ontoGone` in relmap/relmap-history.js.
 	 * @param {object} [options.graph]  the board as the caller has JUST read it, in the same breath
-	 *        (nothing awaited in between), so it is not normalized a second time. Read here otherwise.
+	 *        (nothing awaited in between), so it is not normalized a second time. Read there otherwise.
+	 * @param {Function} [options.onFail]  handed the error of a refused write, in place of the report.
 	 * @returns {Promise<boolean>}  whether the write landed.
 	 */
-	_write(patch, options) {
-		// ⚠ EVERY WRITE IS KEPT UNTIL IT LANDS, and kept HERE because every edit comes through here: a
-		// bar's field, a drag, a nudge, a line drawn or rubbed out. The undo needs it as well as the
-		// flushes it asks for. Pressing the footer's Undo blurs a bar's field first, and the blur's flush
-		// starts the write and marks the words saved; the undo's own flush then had nothing left to
-		// write, peeked at the step BEFORE the label, took that back, and then the label landed and
-		// emptied the redo stack. Taken in the same breath as the call, before anything is awaited, and
-		// kept by the BOARD'S history, so an undo in another window on this board waits for it too.
-		const history = this._history;
-		return history.track(this._writeNow(patch, options));
-	}
-
-	/** The write itself, once `_write` has taken note of it. */
-	async _writeNow(patch, { announce = "", label = "", coalesce = "", remember = true, onto = null, graph: read = null, onFail = null } = {}) {
-		if (!patch) return false;
-		const doc = this.boardDoc;
-		// ⚠ NO BOARD, NO WRITE, AND NOTHING SAID. `applyPatch` refuses a null document anyway, but only
-		// after the announcement below: a person added from a chooser that outlived its board was
-		// announced as added, with nothing written and nothing to say so.
-		if (!doc) return false;
-		// ⚠ READ BEFORE THE WRITE. What would put a change back can only be worked out from the
-		// board as it stands now — after `applyPatch` the old values are gone. The cost is one
-		// extra normalize per edit, which is a fraction of what a repaint already does and only
-		// happens on a write the reader made by hand -- and none at all where the caller has just read
-		// the board itself to decide what to write (`options.graph`).
-		const graph = remember || onto ? read ?? readGraph(doc) : null;
-		// ⚠ A CHANGE TO SOMEBODY WHO IS NO LONGER THERE IS NOT WRITTEN. `onto` names the person or the line
-		// a leaf write is about, and a leaf written after another reader has taken them off makes them
-		// again out of that one field: `normalizeGraph` keeps a node that has nothing but coordinates, so a
-		// drag landing a moment after the removal stood a blank, nameless portrait on the board for the
-		// whole table (and a caption written onto a rubbed-out line left invisible junk and a dead undo
-		// step). Asked of the board the write is about to land on, in the same breath.
-		// A write about SEVERAL (`ids`, a group moved together) is refused the same way if any one of
-		// them has gone; `_moveNodes` leaves the missing out before it asks, so this is a rail.
-		if (ontoGone(graph, onto)) {
-			// ⚠ AND THE REPAINT THAT TOOK THEM OFF IS LET THROUGH. It was most likely held back by this very
-			// write (a bar holding words counts as busy), and nothing else would flush it until the focus
-			// left the board: the gone face and its open bar stood there, refusing every keystroke.
-			this._flushPendingSync();
-			return false;
-		}
-		// Announced BEFORE the write. The write repaints the board and takes the live region's
-		// neighbours with it; announcing afterwards can land on a node already replaced.
-		if (announce) this._announce(announce);
-		try {
-			// Remembered as every view of a board remembers a change (`applyRemembered`); every view's
-			// buttons then repaint off the history's own word that it moved.
-			if (!remember) return !!await applyPatch(doc, patch);
-			return await applyRemembered(doc, patch, {
-				graph, label: label || localize("RELMAP.history.change"), coalesce,
-			});
-		} catch (err) {
+	_write(patch, { announce = "", label = "", coalesce = "", remember = true, onto = null, graph = null, onFail = null } = {}) {
+		// ⚠ EVERY WRITE IS KEPT UNTIL IT LANDS, by the BOARD'S history, so an undo from any view of this
+		// board waits for it (`writeToBoard`, shared with the Scene). Kept here because every edit comes
+		// through here: a bar's field, a drag, a nudge, a line drawn or rubbed out. Pressing the footer's
+		// Undo blurs a bar's field first, and the blur's flush starts the write and marks the words saved.
+		//
+		// ⚠ NO BOARD, NO WRITE, AND NOTHING SAID. A collection whose maps have all been rubbed out, or one
+		// whose every map is hidden from this reader, has nothing to write to (`boardDoc` is null), and a
+		// person added from a chooser that outlived its board was otherwise announced as added with
+		// nothing written and nothing to say so.
+		return writeToBoard(this.boardDoc, patch, {
+			graph, onto, label, coalesce, remember,
+			// ⚠ A CHANGE TO SOMEBODY WHO IS NO LONGER THERE IS NOT WRITTEN (`ontoGone`): a drag landing a
+			// moment after another reader's removal stood a blank, nameless portrait on the board for the
+			// whole table. AND THE REPAINT THAT TOOK THEM OFF IS LET THROUGH. It was most likely held back by
+			// this very write (a bar holding words counts as busy), and nothing else would flush it until
+			// the focus left the board: the gone face and its open bar stood there, refusing every keystroke.
+			onGone: () => this._flushPendingSync(),
+			// Announced BEFORE the write. The write repaints the board and takes the live region's
+			// neighbours with it; announcing afterwards can land on a node already replaced.
+			onSend: announce ? () => this._announce(announce) : null,
 			// `onFail` is for a caller with its own words for the failure and its own repaint to follow
 			// (`_keepForces`), and is handed the error instead: reported here as well, the reader was told
 			// twice, and the board redrawn under the forces the caller was about to put back.
-			if (onFail) onFail(err);
-			else this.reportWriteFailure(localize("RELMAP.noun"), err);
-			return false;
-		}
+			onFail: onFail ?? (err => this.reportWriteFailure(localize("RELMAP.noun"), err)),
+		});
 	}
 
 	// ── Taking a change back ────────────────────────────────────────
@@ -3450,27 +3240,21 @@ export class RelationshipMapWindow extends RelmapDialog {
 		if (this._stepping) return false;
 		this._stepping = true;
 		try {
-			return await this._history.step(() => this._stepHistoryNow(way));
+			// The flushes, the wait, the peek, the write and the commit are every view's own (`stepBoard`):
+			// this window's held edits first, then any other view's on this board.
+			return await stepBoard(this.boardDoc, way, {
+				flush: () => this._flushHeld(),
+				skip: this._heldView,
+				write: (patch, entry) => this._write(patch, { announce: stepDoneWords(way, entry), remember: false }),
+			});
 		} finally {
 			this._stepping = false;
 		}
 	}
 
-	/** The step itself, once it is this window's turn to take one. See `_stepHistory`. */
-	async _stepHistoryNow(way) {
-		await this._flushHeld();
-		// AND ANY OTHER WINDOW ON THIS BOARD, for the same reasons (`flushHeldEdits`).
-		await flushHeldEdits(this.boardDoc, { skip: this._heldView });
-		// The peek, the write and the commit are the board's history's own (`walk`), shared with the Scene.
-		const result = await this._history.walk(way, readGraph(this.boardDoc), (patch, entry) =>
-			this._write(patch, { announce: stepDoneWords(way, entry), remember: false }));
-		sayStep(way, result);
-		return result.outcome === "done";
-	}
-
 	/**
-	 * Everything this window holds back before writing, written and landed: what any step along this
-	 * board's history, from this window or another view, waits for first (`holdEditsBack`).
+	 * Everything this window holds back before writing, written: what any step along this board's
+	 * history, from this window or another view, flushes first and then waits on (`holdEditsBack`).
 	 */
 	async _flushHeld() {
 		// ⚠ THE TIE BAR IS FLUSHED FIRST, AWAITED, and before the step is even peeked at. It holds a
@@ -3479,10 +3263,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// record itself a microtask later — emptying the forward stack under a redo already in
 		// flight, and leaving the board right while the two stacks were wrong. And a group's name,
 		// held back the same way: every bar, one after the other, each awaited before the next.
+		// The writes these start are waited for by the step itself, after every other view of the board
+		// has flushed too (`stepBoard` says why in that order).
 		for (const bar of this._bars) await bar.flush();
-		// AND EVERY WRITE STARTED A MOMENT AGO AND NOT BACK YET, the one the blur of the Undo press
-		// itself started included: see `_write`.
-		await this._history.landed();
 		// ⚠ AND THE ARROW KEYS' MOVES, FOR THE SAME REASON. A nudge or a caption slide is held for a breath
 		// after the last key (NUDGE_COMMIT_MS), and an undo pressed inside that breath peeked at the change
 		// BEFORE it -- took that one back instead -- and then the nudge landed, recorded itself and emptied
@@ -3577,10 +3360,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * to that board's history when it is a different one. See `RelmapHistory`.
 	 */
 	_watchHistory() {
-		const history = this._history;
-		if (this._watching?.history === history) return;
-		this._unwatchHistory();
-		this._watching = { history, stop: history.subscribe(() => this._paintHistory()) };
+		this._watching = watchHistory(this._watching, this._history, () => this._paintHistory());
 	}
 
 	/** And stop, for a view that is closing. */
@@ -3590,37 +3370,17 @@ export class RelationshipMapWindow extends RelmapDialog {
 	}
 
 	/**
-	 * The two buttons, told what they can do.
-	 *
-	 * REPAINTED RATHER THAN RENDERED, and DISABLED rather than hidden. What they can do changes on
-	 * every edit the reader makes, and a pair of buttons that appeared and vanished as the reader
-	 * worked would shuffle every other tool on the bar sideways under the pointer. Disabled, they
-	 * hold their place and say why they are off in their own name.
+	 * The two buttons, told what they can do (`paintHistoryPair`, which says why they are repainted and
+	 * disabled rather than rendered and hidden). The accessible name carries WHAT would be taken back,
+	 * not just "Undo": a reader who cannot see the board is exactly the one who needs to be told what a
+	 * press would change before they make it. WITH ARRANGE ON, both stand down and say why (`_stepHistory`).
 	 */
 	_paintHistory() {
-		const root = this._root;
-		if (!root) return;
-		const history = this._history;
-		// WITH ARRANGE ON, both stand down and say why (`_stepHistory`).
-		const forced = this._forces ? localize("RELMAP.forces.noUndo") : "";
-		this._paintHistoryButton(root.querySelector("[data-relmap-action='undo']"), {
-			can: !forced && history.canUndo, what: history.undoLabel, way: "back", said: forced,
-		});
-		this._paintHistoryButton(root.querySelector("[data-relmap-action='redo']"), {
-			can: !forced && history.canRedo, what: history.redoLabel, way: "forward", said: forced,
-		});
-	}
-
-	/** One of them. The accessible name carries WHAT would be taken back, not just "Undo": a reader
-	 * who cannot see the board is exactly the one who needs to be told what a press would change
-	 * before they make it. */
-	_paintHistoryButton(button, state) {
-		paintHistoryButton(button, state);
+		paintHistoryPair(this._root, this._history, { forced: !!this._forces });
 	}
 
 	_announce(message) {
-		const live = this._root?.querySelector(".relmap-live");
-		if (live) live.textContent = message;
+		announce(this._root, message);
 	}
 
 	// ── The live drag ────────────────────────────────────────────────
@@ -4276,17 +4036,10 @@ export class RelationshipMapWindow extends RelmapDialog {
 	/** The handle CLICKED rather than dragged: ask who, then draw the same line. */
 	async _linkFrom(id) {
 		const doc = this.boardDoc;
-		const graph = readGraph(doc);
-		const others = this._peopleOnMap(graph).filter(person => person.id !== id);
-		// THROUGH THE SAME READER AS THE ROWS. Built off the stored name instead, the heading called
-		// somebody by the name the map remembers while every row beneath it used the name on their
-		// sheet — two names for one person in one small window.
-		const from = this._nameOf(graph, id);
-		if (!others.length) {
-			notifyNear(this, "info", localize("RELMAP.nobodyToLink"));
-			return;
-		}
-		const to = await pickPersonToLink({ from, options: others });
+		// Asked as the Scene asks it (`askLinkTarget`); what is this window's own is where it speaks.
+		const to = await askLinkTarget(readGraph(doc), id, {
+			pick: pickPersonToLink, notify: (kind, message) => notifyNear(this, kind, message),
+		});
 		if (to && this._stillOn(doc)) await this._createLink(id, to);
 	}
 
@@ -4308,7 +4061,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 
 	/** One line as the bar needs it (`tieInfo`), asked of the last paint (`_drawn`), never of the document. */
 	_tieAt(id) {
-		return tieInfo(this._drawn?.graph, this._drawn?.shapes?.get(id), id, (graph, who) => this._nameOf(graph, who));
+		return tieInfo(this._drawn?.graph, this._drawn?.shapes?.get(id), id);
 	}
 
 	/**
@@ -4347,7 +4100,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const { id } = link;
 		const written = await this._write(link.patch, {
 			announce: format("RELMAP.linked", {
-				a: this._nameOf(graph, a), b: this._nameOf(graph, b),
+				a: nameOnBoard(graph, a), b: nameOnBoard(graph, b),
 			}),
 			label: localize("RELMAP.history.linked"),
 		});
@@ -4433,7 +4186,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 			spot: this._nodeAt(id, graph),
 			board: this._drawn?.board,
 			nameScale: this._drawn?.scales?.name,
-			nameOf: (painted, who) => this._nameOf(painted, who),
 		});
 	}
 
@@ -4460,8 +4212,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 			write: (patch, opts) => this._write(patch, opts),
 			near: this,
 			confirm: q => this._confirm(q),
-			// Core's file browser, in the browser window the reader is working in.
-			where: () => hereRenderOptions(),
 		});
 	}
 
@@ -4583,7 +4333,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._writeNudge();
 		const graph = this._forcesSource(doc);
 		// The simulation and its frames are the session's (relmap/relmap-forces.js); this window paints.
-		this._forces = new ForcesSession(graph, boardMetrics(Object.keys(graph.nodes).length), {
+		this._forces = new ForcesSession(graph, boardMetricsOf(graph), {
 			pull: getPull(),
 			// Asked once as the forces start, not every frame.
 			still: prefersReducedMotion(),
@@ -4673,7 +4423,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._keeping = forces;
 		this._announce(format(count === 1 ? "RELMAP.forces.keptOne" : "RELMAP.forces.kept", { count }));
 		// A refusal is told below, ONCE: in Keep's own words where the forces come back, and as any other
-		// failed write where they do not. See `_writeNow`.
+		// failed write where they do not. See `_write`.
 		let failed = null;
 		const written = await this._moveNodes(moves, {
 			label: localize("RELMAP.history.forces"), onFail: err => { failed = err; },
@@ -4768,7 +4518,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		if (!forces || !doc) return;
 		// Read as the start read it (`_forcesSource` says why it must be the same).
 		const graph = this._forcesSource(doc);
-		forces.feed(graph, boardMetrics(Object.keys(graph.nodes).length));
+		forces.feed(graph, boardMetricsOf(graph));
 	}
 
 	/** The Pull dial in the Arrange bar, moved one step, or put back to 100% by its readout. */
@@ -5129,7 +4879,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const node = graph.nodes[id];
 		if (!node) return;
 		// The name the face shows, which is the live actor's, not the one stored when they were added.
-		const name = this._nameOf(graph, id);
+		const name = nameOnBoard(graph, id);
 		const links = Object.values(graph.edges).filter(e => e.a === id || e.b === id).length;
 		const ok = await this._confirm({
 			title: localize("RELMAP.removeTitle"),
@@ -5171,16 +4921,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 		return addSomeone(this._addView(), { pick, create });
 	}
 
-	/**
-	 * Make a new actor and put them on this board, in one go: "New person" (dialogs/add-someone.js
-	 * `makeSomeone`).
-	 *
-	 * `create` is the seam the tests use.
-	 */
-	async _createPerson(create = createPerson) {
-		return makeSomeone(this._addView(), { create });
-	}
-
 	/** This window as "Add someone" needs a view of a board (`AddView` in dialogs/add-someone.js). */
 	_addView() {
 		return {
@@ -5193,39 +4933,27 @@ export class RelationshipMapWindow extends RelmapDialog {
 		};
 	}
 
-	/**
-	 * Seat several people at once, in ONE write.
-	 *
-	 * NOT A LOOP OVER `_addNodeFor`, and the difference is what the table sees. Six calls is six
-	 * document updates, six broadcasts and six repaints on every open window, six lines in the chat
-	 * of announcements, and six steps to undo something the reader did once. It is also six seatings
-	 * worked out against a board that has not been written yet, so the second arrival lands on the
-	 * first: `freeSpot` reads the graph, and the graph does not know about anybody still in flight.
-	 *
-	 * `seatArrivals` is the one seater there is (relmap/relmap-store.js), and it is
-	 * what keeps a newcomer off somebody's lap: it sizes the portraits for the board these
-	 * people are about to MAKE (the sheet grows with its cast), keeps its own list of what is taken
-	 * as it goes, and lays a whole ring out where the board it is filling is empty.
-	 */
+	/** Seat several people at once, in ONE write (`peopleFor`), and say so in the chat once. */
 	async _addNodesFor(graph, actors) {
-		const seating = seatArrivals(graph, actors.map(actor => ({
-			uuid: actor.uuid, name: actor.name, img: actor.img ?? "",
-		})));
-		// A dead actor arrives wearing the Dead chip, in the same write (relmap/relmap-dead.js).
-		const patch = seatPatch(graph, seating.nodes);
-		if (!Object.keys(patch).length) return;
-		const count = Object.keys(seating.nodes).length;
-		return this._write(patch, {
-			announce: format("RELMAP.addedCount", { count }),
-			label: format("RELMAP.history.addedCount", { count }),
+		const seated = peopleFor(graph, actors);
+		if (!seated) return;
+		return this._write(seated.patch, {
+			announce: format("RELMAP.addedCount", { count: seated.count }),
+			label: seated.label,
 		});
 	}
 
-	async _addNodeFor(actor, spot) {
-		const seated = personFor(readGraph(this.boardDoc), actor, spot);
-		return this._write(seated?.patch ?? null, {
+	/**
+	 * Seat one person (`personFor`), who is refused, and the reader told, where they are already on the
+	 * board. `graph` is the board as the caller has just read it, in the same breath.
+	 */
+	async _addNodeFor(actor, spot, graph = readGraph(this.boardDoc)) {
+		const seated = personFor(graph, actor, spot, { notify: (kind, message) => notifyNear(this, kind, message) });
+		if (!seated) return false;
+		return this._write(seated.patch, {
 			announce: format("RELMAP.added", { name: actor.name }),
-			label: seated?.label ?? "",
+			label: seated.label,
+			graph,
 		});
 	}
 
@@ -5307,10 +5035,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		if (!stepped) return;
 		const { key, was, next } = stepped;
 		if (next[key] === was[key]) return;
-		this._announce(format("RELMAP.weightNow", {
-			name: localize(`RELMAP.weights.${key}.name`),
-			pct: next[key],
-		}));
+		this._announce(weightNowWords(key, next[key]));
 		this._paintWeights(next);
 		await this._repaintBoard();
 	}
@@ -5828,18 +5553,15 @@ export class RelationshipMapWindow extends RelmapDialog {
 			const actor = await fromUuid(data.uuid);
 			if (!actor) return;
 			const graph = readGraph(this.boardDoc);
-			if (onBoard(graph, actor.uuid)) {
-				notifyNear(this, "info", format("RELMAP.alreadyHere", { name: actor.name }));
-				return;
-			}
 			// Where they were dropped: anywhere the reader can see is somewhere a person may stand,
 			// on the sheet or off it (`RELMAP_REACH_MIN`). A clear spot only when the surface could
 			// not say where the drop landed at all.
 			const at = this._surface?.pointToPercent(ev);
 			const spot = at && Number.isFinite(at.left) && Number.isFinite(at.top)
 				? { left: clampReach(at.left), top: clampReach(at.top) }
-				: freeSpot(takenSpots(graph), { r: this._boardSize(graph).r });
-			await this._addNodeFor(actor, spot);
+				: spotForOne(graph);
+			// Somebody already on the board is refused there, and the reader told (`personFor`).
+			await this._addNodeFor(actor, spot, graph);
 		});
 	}
 
@@ -5926,7 +5648,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._saySoFar();
 		this._takeFocusBack();
 		// A detached window's title bar is the browser's, and says what the map is called now.
-		if (this._relmapHost?.primary) this._relmapHost.win.document.title = this.title;
+		if (this._detachedHost?.primary) this._detachedHost.win.document.title = this.title;
 		if (!this._minimizeOnRender) return;
 		this._minimizeOnRender = false;
 		await this.minimize();

@@ -44,12 +44,17 @@ export function paintDial(root, sel, { pct, min, max, base, now }) {
 	if (up) up.disabled = pct >= max;
 }
 
+/** What the Pull dial's readout says, and what is announced when it moves: "Pull: 120%". */
+export function pullNowWords(pct) {
+	return format("RELMAP.forces.pullNow", { pct });
+}
+
 /**
  * Arrange's Pull dial at one setting: the number, which ends it is at, and its buttons' words.
  *
  * @param {number} [pull]  the dial, as a percentage (`getPull`).
  */
-export function pullDial(pull = getPull()) {
+function pullDial(pull = getPull()) {
 	return {
 		pct: pull,
 		atMin: pull <= RELMAP_PULL_MIN,
@@ -57,7 +62,7 @@ export function pullDial(pull = getPull()) {
 		atBase: pull === RELMAP_PULL_BASE,
 		down: localize("RELMAP.forces.pullDown"),
 		up: localize("RELMAP.forces.pullUp"),
-		now: format("RELMAP.forces.pullNow", { pct: pull }),
+		now: pullNowWords(pull),
 		reset: localize("RELMAP.forces.pullReset"),
 	};
 }
@@ -66,7 +71,7 @@ export function pullDial(pull = getPull()) {
 export function paintPull(bar, pull = getPull()) {
 	paintDial(bar, "[data-relmap-action='pull']", {
 		pct: pull, min: RELMAP_PULL_MIN, max: RELMAP_PULL_MAX, base: RELMAP_PULL_BASE,
-		now: format("RELMAP.forces.pullNow", { pct: pull }),
+		now: pullNowWords(pull),
 	});
 }
 
@@ -76,15 +81,14 @@ export function paintPull(bar, pull = getPull()) {
  * @param {object} [opts]
  * @param {Array<number[]>|null} [opts.grounds]  the reader's board grounds, so a colour nobody named is
  *        shown in the palette at a tone that can be followed on it (`legibleHex`).
- * @param {number} [opts.pull]  Arrange's Pull dial (`getPull`).
  */
-export function barWords({ grounds = null, pull = getPull() } = {}) {
+export function barWords({ grounds = null } = {}) {
 	return {
 		forceBar: {
 			label: localize("RELMAP.forces.bar"),
 			pullName: localize("RELMAP.forces.pull"),
 			pullHint: localize("RELMAP.forces.pullHint"),
-			...pullDial(pull),
+			...pullDial(getPull()),
 			keep: localize("RELMAP.forces.keep"),
 			keepHint: localize("RELMAP.forces.keepHint"),
 			back: localize("RELMAP.forces.back"),

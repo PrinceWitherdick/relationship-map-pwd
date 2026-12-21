@@ -12,17 +12,22 @@
 //    3.5 board pixels wide too, and the two match at every zoom.
 //  • WORDS ARE CENTRED ON THEIR CAPITALS, never on their line box (`capPivot`).
 //  • TYPE IS RE-RASTERED WHEN THE ZOOM SETTLES, at a resolution that keeps it sharp at that zoom.
+//  • TYPE IS KEPT BETWEEN PAINTS. Setting a word is a canvas fill and a texture upload, so a repaint
+//    takes up every word the last one set that it sets again (`text`), a repaint that only moves people
+//    moves what is drawn (`relayout`), and the lit captions and the link handle are made once and shown.
+//    Guarded in tests/scene/board-layer.test.js ("a repaint that keeps what it can").
 //
 // THE LAYERS ARE THE WINDOW'S, in the window's order: outlines under everything, then the lines, the
 // arrowheads, the captions, the groups' names, the people, and last the lit person's captions again.
 
 import { ROUTE_HEAD_POINTS } from "../utils/arrowhead.js";
 import { RELMAP_PLATE_GAP_PX, RELMAP_SUBTITLE_LINES_MAX, groupCorners } from "../utils/relmap-geometry.js";
+import { loadChipImage } from "../utils/chip-image.js";
 import { fitCaption } from "../utils/relmap-edges.js";
 import { measuringContext } from "../utils/measuring-canvas.js";
 import { fontString } from "./board-style.js";
 import { litLines, planExtent } from "./board-plan.js";
-import { quadAt } from "./board-hits.js";
+import { runAt } from "./board-hits.js";
 
 /** How finely a dashed curve or outline is cut, in board pixels per piece. */
 const DASH_STEP_PX = 1.5;
@@ -56,49 +61,9 @@ function smoothGraphics() {
 	return new Smooth();
 }
 
-/** How long a chip's own picture may take to arrive before the chip is drawn without it, in ms. */
-const CHIP_IMAGE_WAIT_MS = 15000;
-
 /** The fewest and the most pixels a side a chip's picture is rastered at (`_tinted`). */
 const CHIP_RASTER_MIN = 32;
 const CHIP_RASTER_MAX = 256;
-
-/**
- * A chip's own picture as an image element, or null for one that will not load: never a promise that
- * hangs. An image that answers neither way is given up on after `CHIP_IMAGE_WAIT_MS`.
- *
- * ⚠ NOT THROUGH CORE'S `loadTexture`, for the two things it does to an SVG. It hands one to PIXI's
- * SVGResource, which throws inside its own `onload` for an SVG that gives a viewBox and no width or
- * height, so the load neither resolves nor rejects and the chip waits for ever. And it rasters an SVG
- * at the size it declares, so a `width="16"` icon is sixteen pixels however far in the table zooms. An
- * image element has neither trouble: it takes an SVG's proportions from its viewBox, and is drawn
- * again at whatever size it is drawn at (`chipSilhouette`).
- *
- * Asked for with CORS, as the window's own `mask-image` is, so a picture from another site that
- * allows it can be drawn on the canvas, and one that does not fails here rather than tainting it.
- */
-export function loadChipImage(src, { wait = CHIP_IMAGE_WAIT_MS } = {}) {
-	const Img = globalThis.Image;
-	if (!Img || !src) return Promise.resolve(null);
-	return new Promise(resolve => {
-		const img = new Img();
-		let timer = null;
-		const settle = value => {
-			if (timer === null) return;
-			clearTimeout(timer);
-			timer = null;
-			img.onload = null;
-			img.onerror = null;
-			resolve(value);
-		};
-		timer = setTimeout(() => settle(null), wait);
-		img.onload = () => settle(img);
-		img.onerror = () => settle(null);
-		img.crossOrigin = "anonymous";
-		img.decoding = "async";
-		img.src = src;
-	});
-}
 
 /**
  * A chip's picture as a silhouette in one colour, on a square canvas `px` a side: the picture fitted
@@ -140,10 +105,28 @@ export function chipSilhouette(img, px, colour) {
 	return canvas;
 }
 
-/** How many pixels a side a chip's picture `size` board pixels across is rastered at, for `zoom`. */
+/**
+ * How many pixels a side a chip's picture `size` board pixels across is rastered at, for `zoom`: the
+ * next power of two up, within bounds.
+ *
+ * ⚠ STEPPED, NEVER THE EXACT SIZE. The zoom it is asked for follows the sheet's scale on the canvas,
+ * which changes with every person who stands a little further out; at the exact size, each of those
+ * baked every chip's picture again (`_tinted`). Guarded in tests/scene/board-layer.test.js ("a chip's
+ * own picture").
+ */
 export function chipRasterPx(size, zoom) {
 	const want = Math.ceil(size * (zoom > 0 ? zoom : 1));
-	return Math.min(CHIP_RASTER_MAX, Math.max(CHIP_RASTER_MIN, want));
+	const step = 2 ** Math.ceil(Math.log2(Math.max(1, want)));
+	return Math.min(CHIP_RASTER_MAX, Math.max(CHIP_RASTER_MIN, step));
+}
+
+/** A plan's groups or lines split by a drag's carried ids (`beginMoving`): [still, carried]. */
+function splitMoving(list, moving) {
+	if (!moving) return [list, []];
+	const still = [];
+	const carried = [];
+	for (const item of list) (moving.has(item.id) ? carried : still).push(item);
+	return [still, carried];
 }
 
 /** A quadratic as a polyline fine enough for `step` board pixels a piece. */
@@ -151,7 +134,7 @@ function flatten(q, step) {
 	const rough = Math.hypot(q.control.x - q.from.x, q.control.y - q.from.y)
 		+ Math.hypot(q.to.x - q.control.x, q.to.y - q.control.y);
 	const n = Math.max(2, Math.min(400, Math.ceil(rough / Math.max(0.25, step))));
-	return Array.from({ length: n + 1 }, (_, i) => quadAt(q, i / n));
+	return Array.from({ length: n + 1 }, (_, i) => runAt(q, i / n));
 }
 
 /**
@@ -355,6 +338,7 @@ export class BoardGraphics extends PIXI.Container {
 		// THE LINK HANDLE on the corner of the face the pointer rests on (`setHandle`), over every face and
 		// word: the window's `.relmap-handle`, which a drag draws a line out of.
 		this.handleMark = this.addChild(new PIXI.Container());
+		this.handleMark.visible = false;
 		// A GESTURE UNDER WAY, over everything: the line being drawn from a face, the box round a new group.
 		this.gesture = this.addChild(smoothGraphics());
 		/** What a bar is holding: `{edge, group, person}`, each an id or null. See `setPicked`. */
@@ -366,8 +350,9 @@ export class BoardGraphics extends PIXI.Container {
 		this.plan = null;
 		this.style = null;
 		this.lit = null;
-		/** Whose face wears the link handle, or null. See `setHandle`. */
+		/** Whose face wears the link handle, or null, and the look its disc and glyph were made in. See `setHandle`. */
 		this.handle = null;
+		this._handleLook = null;
 		/** What a drag is carrying, `{edges, groups}` as Sets of ids, or null. See `beginMoving`. */
 		this.moving = null;
 		this.resolution = 2;
@@ -383,18 +368,39 @@ export class BoardGraphics extends PIXI.Container {
 		this._widths = new Map();
 		/** Every picture's texture, as the promise of it, by `still|src`: loaded once per board. */
 		this._textures = new Map();
+		/** Every chip's picture baked as a silhouette, by colour and picture, then by size. See `_tinted`. */
+		this._tints = new Map();
+		/** The sizes each chip's picture was asked for in the draw under way, or null between draws. */
+		this._tintsDrawn = null;
+		/** The words the last paint set, put by for this one to take up again, by their look. See `text`. */
+		this._spare = new Map();
+		/** How many times the faces have arrived (`forgetMeasures`), and whether since the last `draw`. */
+		this._faces = 0;
+		this.facesArrived = false;
 		/** The video copies this board made (`stillOf`), which are its own to destroy. */
 		this._owned = new Set();
 		this._nodes = new Map();
 		this._captionTexts = new Map();
+		/** The lit person's captions, by line id: made the first time a line is lit and kept until `clear`. */
 		this._litTexts = new Map();
 		this._groupNameBoxes = new Map();
 	}
 
-	/** Forget every width and capital height measured: a face has arrived, and they were its stand-in's. */
+	/**
+	 * Forget every width and capital height measured: a face has arrived, and they were its stand-in's.
+	 *
+	 * ⚠ AND EVERY WORD SET IN THE STAND-IN IS SET AGAIN. A PIXI.Text is rastered once, in whatever face
+	 * the browser had then, and never again by itself: taken up by the next paint (`text`), or moved
+	 * rather than drawn again (`relayout`, which the layer holds off while `facesArrived`), it would stay
+	 * in the stand-in for good. So the words are keyed by which faces they were set in, and the handle
+	 * is made again.
+	 */
 	forgetMeasures() {
 		this._widths.clear();
 		this._capHeights.clear();
+		this._faces++;
+		this.facesArrived = true;
+		this._handleLook = null;
 	}
 
 	/** How tall a face's capitals are at a size, measured once per face. */
@@ -434,9 +440,13 @@ export class BoardGraphics extends PIXI.Container {
 		return width;
 	}
 
-	/** A PIXI.Text in one of the board's faces, at the resolution the zoom wants. */
+	/**
+	 * A PIXI.Text in one of the board's faces, at the resolution the zoom wants: one the last paint set
+	 * in the same words and look where there is one (`_putBy`), its place and turn its caller's to set.
+	 */
 	text(words, font, { px = font.fontSize, fill, halo = null, haloPx = 0, align = "center", lineHeight = 0, ...rest } = {}) {
-		const style = new PIXI.TextStyle({
+		const said = String(words ?? "");
+		const look = {
 			fontFamily: font.fontFamily,
 			fontSize: px,
 			fontWeight: String(rest.fontWeight ?? font.fontWeight),
@@ -450,11 +460,43 @@ export class BoardGraphics extends PIXI.Container {
 			align,
 			padding: Math.ceil(haloPx + 2),
 			...(lineHeight ? { lineHeight } : {}),
-		});
-		const t = new PIXI.Text(String(words ?? ""), style);
+		};
+		const alpha = fill && fill.alpha < 1 ? fill.alpha : 1;
+		const key = JSON.stringify([said, look, alpha, this._faces]);
+		const kept = this._spare.get(key)?.pop();
+		const t = kept ?? new PIXI.Text(said, new PIXI.TextStyle(look));
+		if (kept) {
+			t.position.set(0, 0);
+			t.pivot.set(0, 0);
+			t.angle = 0;
+		}
+		t.relmapKey = key;
 		t.resolution = this.resolution;
-		if (fill && fill.alpha < 1) t.alpha = fill.alpha;
+		t.alpha = alpha;
 		return t;
+	}
+
+	/** One word set put by, off whatever holds it, for the next paint to take up (`text`). */
+	_putBy(t) {
+		if (!t || t.destroyed || t.relmapKey === undefined) return;
+		t.parent?.removeChild(t);
+		const same = this._spare.get(t.relmapKey);
+		if (same) same.push(t);
+		else this._spare.set(t.relmapKey, [t]);
+	}
+
+	/** Every word set inside `container`, at any depth, put by (`_putBy`). */
+	_putByAll(container) {
+		for (const child of [...(container?.children ?? [])]) {
+			if (child.relmapKey !== undefined) this._putBy(child);
+			else if (child.children?.length) this._putByAll(child);
+		}
+	}
+
+	/** The words put by that this paint did not take up again, destroyed. */
+	_dropSpare() {
+		for (const same of this._spare.values()) for (const t of same) t.destroy();
+		this._spare.clear();
 	}
 
 	/** Draw a whole board, with `lit`'s web lit where they are still on it. */
@@ -465,6 +507,8 @@ export class BoardGraphics extends PIXI.Container {
 		// every line and head twice.
 		this.lit = lit && plan.nodes.some(node => node.id === lit) ? lit : null;
 		this.captions.alpha = this.lit ? style.captionsDimmed : 1;
+		this.facesArrived = false;
+		this._tintsDrawn = new Map();
 		this._drawGround();
 		this._drawGroups();
 		this._drawStrokes();
@@ -474,14 +518,46 @@ export class BoardGraphics extends PIXI.Container {
 		this._drawPeople();
 		this._drawLit();
 		this._drawPicked();
+		this._dropSpare();
+		this._dropTints();
+	}
+
+	/**
+	 * THE SAME BOARD IN NEW PLACES, without drawing it again: `plan` says what the drawn one says in every
+	 * caption and group's name (board-plan.js `planChange`), and only where things stand, and how the
+	 * people in `people` look, are new. The strokes, heads and outlines are drawn again, which are vectors
+	 * and cheap; the words and faces are moved; only those people are built again. Whoever is lit stays
+	 * lit, and a drag's split into still and moving layers (`beginMoving`) is over, as a `draw` ends it.
+	 */
+	relayout(plan, { people = [] } = {}) {
+		this.plan = plan;
+		this.moving = null;
+		this.gesture.clear();
+		const byId = new Map(plan.nodes.map(node => [node.id, node]));
+		for (const id of people) if (byId.has(id)) this._rebuildPerson(byId.get(id));
+		this._dropSpare();
+		for (const node of plan.nodes) this._nodes.get(node.id)?.position.set(node.x, node.y);
+		this._drawGround();
+		this._drawGroups();
+		this._drawStrokes();
+		this._drawHeads();
+		this._placeWords();
+		this._drawLit();
+		this._placeHandle();
 	}
 
 	/** Take everything this board drew off it, and put out whoever was lit. The textures are kept. */
 	clear() {
-		for (const layer of [this.captions, this.groupNames, this.people, this.litCaptions, this.handleMark]) {
+		// THE WORDS PUT BY for the next paint to take up (`text`), and everything else destroyed. The lit
+		// captions are put by whether or not they are up, since they are kept either way (`_drawLit`).
+		for (const t of this._litTexts.values()) this._putBy(t);
+		for (const layer of [this.captions, this.groupNames, this.people, this.litCaptions]) {
+			this._putByAll(layer);
 			for (const child of layer.removeChildren()) child.destroy({ children: true });
 		}
+		// The handle is kept, made for this look, and only taken off (`setHandle`).
 		this.handle = null;
+		this.handleMark.visible = false;
 		for (const g of [
 			this.ground, this.groupFills, this.groupLines, this.lines, this.heads,
 			this.movingGroupFills, this.movingGroupLines, this.movingLines, this.movingHeads, this.pickedMarks,
@@ -498,7 +574,9 @@ export class BoardGraphics extends PIXI.Container {
 
 	destroy(options) {
 		this.clear();
+		this._dropSpare();
 		this._textures.clear();
+		this._tints.clear();
 		// The video copies are this board's alone, and a copy left standing is a decoder and a texture
 		// for as long as the page is open. Destroyed as core destroys its own (Tile, an unlinked video).
 		for (const texture of this._owned) texture.baseTexture?.destroy();
@@ -554,17 +632,46 @@ export class BoardGraphics extends PIXI.Container {
 	 */
 	_tinted(src, colour, size) {
 		const px = chipRasterPx(size, this.imageZoom);
-		const key = `tint|${px}|${colour.color}|${colour.alpha}|${src}`;
-		if (!this._textures.has(key)) {
+		const chip = `${colour.color}|${colour.alpha}|${src}`;
+		let sizes = this._tints.get(chip);
+		if (!sizes) this._tints.set(chip, sizes = new Map());
+		if (this._tintsDrawn) {
+			if (!this._tintsDrawn.has(chip)) this._tintsDrawn.set(chip, new Set());
+			this._tintsDrawn.get(chip).add(px);
+		}
+		if (!sizes.has(px)) {
 			const imageKey = `image|${src}`;
 			if (!this._textures.has(imageKey)) this._textures.set(imageKey, loadChipImage(src));
-			this._textures.set(key, this._textures.get(imageKey).then(img => {
+			sizes.set(px, this._textures.get(imageKey).then(img => {
 				if (!img || this.destroyed) return null;
 				const baked = chipSilhouette(img, px, colour);
 				return baked ? this._own(PIXI.Texture.from(baked)) : null;
 			}).catch(() => null));
 		}
-		return this._textures.get(key);
+		return sizes.get(px);
+	}
+
+	/**
+	 * THE SIZES A CHIP'S PICTURE IS NO LONGER DRAWN AT, freed, once a whole draw has baked it at another:
+	 * the zoom it is baked for moved on (`chipRasterPx`), and the old bake would otherwise stay in the
+	 * board's memory until the Scene goes. Only after a full `draw`, which `clear` came before: nothing
+	 * on the board shows the old one then, where a `relayout` keeps every other chip's sprite standing.
+	 */
+	_dropTints() {
+		const drawn = this._tintsDrawn;
+		this._tintsDrawn = null;
+		for (const [chip, wanted] of drawn ?? []) {
+			const sizes = this._tints.get(chip);
+			for (const [px, baking] of sizes ?? []) {
+				if (wanted.has(px)) continue;
+				sizes.delete(px);
+				baking.then(texture => {
+					if (!texture) return;
+					this._owned.delete(texture);
+					texture.baseTexture?.destroy?.();
+				}).catch(() => null);
+			}
+		}
 	}
 
 	/**
@@ -618,12 +725,9 @@ export class BoardGraphics extends PIXI.Container {
 
 	/** The groups' outlines: the still ones and the carried ones, or only the carried (`movingOnly`). */
 	_drawGroups(movingOnly = false) {
-		const moving = this.moving?.groups;
-		const groups = this.plan.groups;
-		if (!movingOnly) {
-			this._groupsInto(this.groupFills.clear(), this.groupLines.clear(), moving ? groups.filter(g => !moving.has(g.id)) : groups);
-		}
-		this._groupsInto(this.movingGroupFills.clear(), this.movingGroupLines.clear(), moving ? groups.filter(g => moving.has(g.id)) : []);
+		const [still, carried] = splitMoving(this.plan.groups, this.moving?.groups);
+		if (!movingOnly) this._groupsInto(this.groupFills.clear(), this.groupLines.clear(), still);
+		this._groupsInto(this.movingGroupFills.clear(), this.movingGroupLines.clear(), carried);
 	}
 
 	_groupsInto(fills, lines, groups) {
@@ -677,10 +781,9 @@ export class BoardGraphics extends PIXI.Container {
 
 	/** Every stroke, in this light: the still ones and the carried ones, or only the carried (`movingOnly`). */
 	_drawStrokes(movingOnly = false) {
-		const moving = this.moving?.edges;
-		const edges = this.plan.edges;
-		if (!movingOnly) this._strokesInto(this.lines.clear(), moving ? edges.filter(e => !moving.has(e.id)) : edges);
-		this._strokesInto(this.movingLines.clear(), moving ? edges.filter(e => moving.has(e.id)) : []);
+		const [still, carried] = splitMoving(this.plan.edges, this.moving?.edges);
+		if (!movingOnly) this._strokesInto(this.lines.clear(), still);
+		this._strokesInto(this.movingLines.clear(), carried);
 	}
 
 	_strokesInto(g, edges) {
@@ -711,10 +814,9 @@ export class BoardGraphics extends PIXI.Container {
 
 	/** The arrowheads, split as the strokes are (`_drawStrokes`). */
 	_drawHeads(movingOnly = false) {
-		const moving = this.moving?.edges;
-		const edges = this.plan.edges;
-		if (!movingOnly) this._headsInto(this.heads.clear(), moving ? edges.filter(e => !moving.has(e.id)) : edges);
-		this._headsInto(this.movingHeads.clear(), moving ? edges.filter(e => moving.has(e.id)) : []);
+		const [still, carried] = splitMoving(this.plan.edges, this.moving?.edges);
+		if (!movingOnly) this._headsInto(this.heads.clear(), still);
+		this._headsInto(this.movingHeads.clear(), carried);
 	}
 
 	_headsInto(g, edges) {
@@ -775,30 +877,39 @@ export class BoardGraphics extends PIXI.Container {
 	/** One line's caption in one layer set again, in the old one's place, or taken off where it says nothing. */
 	_recaption(edge, texts, layer, weight, wanted) {
 		const old = texts.get(edge.id);
+		const shown = !!old && !old.destroyed && old.parent === layer;
 		const t = edge.caption && wanted ? this._caption(edge, { weight }) : null;
 		if (t) {
-			if (old && !old.destroyed) layer.addChildAt(t, layer.getChildIndex(old));
+			if (shown) layer.addChildAt(t, layer.getChildIndex(old));
 			else layer.addChild(t);
 			texts.set(edge.id, t);
 		} else {
 			texts.delete(edge.id);
 		}
 		if (old && !old.destroyed) {
-			layer.removeChild(old);
+			old.parent?.removeChild(old);
 			old.destroy();
 		}
 	}
 
-	/** The lit person's captions again, in the heavier weight, over the faces. */
+	/**
+	 * The lit person's captions again, in the heavier weight, over the faces. KEPT BY LINE until the next
+	 * `clear`, shown or not: the pointer passing from person to person lit the same lines again and again,
+	 * and set each one's words again every time.
+	 */
 	_drawLit() {
-		for (const child of this.litCaptions.removeChildren()) child.destroy();
-		this._litTexts.clear();
+		this.litCaptions.removeChildren();
 		if (!this.plan || !this.lit || this.captionsHidden) return;
 		const lit = litLines(this.plan, this.lit);
 		for (const edge of this.plan.edges) {
 			if (!edge.caption || !lit.has(edge.id)) continue;
-			const t = this.litCaptions.addChild(this._caption(edge, { weight: this.style.captionLitWeight }));
-			this._litTexts.set(edge.id, t);
+			let t = this._litTexts.get(edge.id);
+			if (!t || t.destroyed) {
+				t = this._caption(edge, { weight: this.style.captionLitWeight });
+				this._litTexts.set(edge.id, t);
+			}
+			placeCaption(t, edge.caption);
+			this.litCaptions.addChild(t);
 		}
 	}
 
@@ -819,6 +930,21 @@ export class BoardGraphics extends PIXI.Container {
 			this.people.addChild(person);
 			this._nodes.set(node.id, person);
 		}
+	}
+
+	/** One person built again in their old one's place (`relayout`), their old words put by for the new. */
+	_rebuildPerson(node) {
+		const old = this._nodes.get(node.id);
+		if (old && !old.destroyed) this._putByAll(old);
+		const person = this._person(node);
+		if (old && !old.destroyed && old.parent === this.people) {
+			this.people.addChildAt(person, this.people.getChildIndex(old));
+			this.people.removeChild(old);
+		} else {
+			this.people.addChild(person);
+		}
+		old?.destroy({ children: true });
+		this._nodes.set(node.id, person);
 	}
 
 	/** One person: the face, and the plate of words hung off it. */
@@ -1116,9 +1242,21 @@ export class BoardGraphics extends PIXI.Container {
 		const look = this.style?.handle;
 		const shown = id && look && this._nodes.has(id) ? id : null;
 		if (this.handle === shown) return;
-		for (const child of this.handleMark.removeChildren()) child.destroy({ children: true });
 		this.handle = shown;
+		this.handleMark.visible = !!shown;
 		if (!shown) return;
+		if (this._handleLook !== look) this._makeHandle(look);
+		this._placeHandle();
+	}
+
+	/**
+	 * The handle's disc and glyph, made ONCE PER LOOK and moved from face to face after that: its look is
+	 * the style's alone, and the pointer passing over a row of faces made it, and set its glyph, for each
+	 * (tests/scene/board-layer.test.js, "is made once for its look").
+	 */
+	_makeHandle(look) {
+		for (const child of this.handleMark.removeChildren()) child.destroy({ children: true });
+		this._handleLook = look;
 		const r = look.size / 2;
 		const rim = r - look.borderPx / 2;
 		const disc = this.handleMark.addChild(smoothGraphics());
@@ -1132,9 +1270,10 @@ export class BoardGraphics extends PIXI.Container {
 			const glyph = this.text(g.char, glyphFont(g), { px: g.size, fill: g.colour, fontWeight: g.fontWeight });
 			const ink = inkPivot(glyph);
 			glyph.pivot.set(ink.x, ink.y);
+			// Not one put by for the next paint (`text`): the handle outlives every paint.
+			delete glyph.relmapKey;
 			this.handleMark.addChild(glyph);
 		}
-		this._placeHandle();
 	}
 
 	/** The handle put where its face is now: a face carried, or moved by Arrange, takes it along. */
@@ -1173,8 +1312,15 @@ export class BoardGraphics extends PIXI.Container {
 		this._drawGroups(true);
 		this._drawStrokes(true);
 		this._drawHeads(true);
-		// MOVED, NOT REDRAWN: the words have not changed, and re-rastering the lit ones every pointer move
-		// was a canvas fill and a texture upload per caption per frame.
+		this._placeWords();
+	}
+
+	/**
+	 * Every caption and group's name put where the plan now has it, and the mark on what a bar holds.
+	 * MOVED, NOT REDRAWN: the words have not changed, and re-rastering the lit ones every pointer move was
+	 * a canvas fill and a texture upload per caption per frame.
+	 */
+	_placeWords() {
 		for (const edge of this.plan.edges) {
 			if (!edge.caption) continue;
 			for (const t of [this._captionTexts.get(edge.id), this._litTexts.get(edge.id)]) {
@@ -1318,23 +1464,26 @@ export class BoardGraphics extends PIXI.Container {
 	/** The line whose caption's words are under a board point, or null. Hidden captions are not there. */
 	captionAt(at) {
 		if (this.captionsHidden) return null;
-		// Asked on every move of the pointer: one point reused, not one made per caption.
+		// Asked on every move of the pointer: one point reused, not one made per caption, and the LAST hit
+		// kept (the one drawn on top) rather than the Map copied to walk it backwards.
 		this._hitPoint ??= new PIXI.Point();
-		for (const [id, t] of [...this._captionTexts].reverse()) {
+		let hit = null;
+		for (const [id, t] of this._captionTexts) {
 			if (t.destroyed) continue;
 			const local = t.localTransform.applyInverse(at, this._hitPoint);
-			if (t.getLocalBounds().contains(local.x, local.y)) return id;
+			if (t.getLocalBounds().contains(local.x, local.y)) hit = id;
 		}
-		return null;
+		return hit;
 	}
 
-	/** The group whose name chip is under a board point, or null. */
+	/** The group whose name chip is under a board point, or null: the last drawn, on top, where two overlap. */
 	groupNameAt(at) {
-		for (const [id, { box, w, h }] of [...this._groupNameBoxes].reverse()) {
+		let hit = null;
+		for (const [id, { box, w, h }] of this._groupNameBoxes) {
 			const x = at.x - box.position.x;
 			const y = at.y - box.position.y;
-			if (x >= 0 && x <= w && y >= 0 && y <= h) return id;
+			if (x >= 0 && x <= w && y >= 0 && y <= h) hit = id;
 		}
-		return null;
+		return hit;
 	}
 }

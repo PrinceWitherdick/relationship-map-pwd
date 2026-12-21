@@ -60,3 +60,20 @@ export function deletionTarget(keyPath, value) {
 export function resolveSync(uuid) {
 	try { return globalThis.fromUuidSync?.(uuid, { strict: false }) ?? null; } catch { return null; }
 }
+
+/** Core's FilePicker class (v13 moved it under `foundry.applications.apps`), as its `implementation` where a
+ * host such as The Forge has put its own in. */
+export function filePicker() {
+	const moved = globalThis.foundry?.applications?.apps?.FilePicker;
+	return moved?.implementation ?? moved ?? globalThis.FilePicker;
+}
+
+/** Core's ownership numbers, read through a function so a module using them imports cleanly outside Foundry. */
+export function ownershipLevels() {
+	return globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS ?? { INHERIT: -1, NONE: 0, LIMITED: 1, OBSERVER: 2, OWNER: 3 };
+}
+
+/** The running core's generation (13, 14...), or 0 when it cannot be read. */
+export function coreGeneration() {
+	return Number(globalThis.game?.release?.generation) || 0;
+}

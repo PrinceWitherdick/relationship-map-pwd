@@ -45,6 +45,8 @@ vi.mock("../../module/utils/foundry-compat.js", () => ({
 		if (value !== null || !leaf.startsWith("-=")) return null;
 		return `${keyPath.slice(0, i + 1)}${leaf.slice(2)}`;
 	},
+	// The real one: relmap-doc.js reads a board's hidden state and its default ownership through it.
+	ownershipLevels: () => globalThis.CONST?.DOCUMENT_OWNERSHIP_LEVELS ?? { INHERIT: -1, NONE: 0, LIMITED: 1, OBSERVER: 2, OWNER: 3 },
 	// The real one, so a test's own `fromUuidSync` is what a seating asks who is dead.
 	resolveSync: uuid => {
 		try { return globalThis.fromUuidSync?.(uuid, { strict: false }) ?? null; } catch { return null; }
@@ -74,6 +76,7 @@ vi.mock("../../module/utils/board-picture.js", async importOriginal => ({
 
 const { RelationshipMapWindow, openRelationshipMap } =
 	await import("../../module/dialogs/RelationshipMapWindow.js");
+const { weightDials, weightRuns } = await import("../../module/relmap/relmap-footer.js");
 const { listVisibleMapPages, readGraph } = await import("../../module/relmap/relmap-doc.js");
 const { labelItalicFor } = await import("../../module/relmap/relmap-pen.js");
 const { rememberLinePen } = await import("../../module/relmap/relmap-edits.js");
@@ -85,6 +88,7 @@ const { RELMAP_REACH_MAX, RELMAP_REACH_MIN, relmapSizeProperties } = await impor
 const { RELMAP_BOARD_ASPECT, RELMAP_HEAD_PX, curveWithGap, edgeLabelAnchor } =
 	await import("../../module/utils/relmap-geometry.js");
 const { SEAT_STEP } = await import("../../module/utils/relmap-drag.js");
+const { makeSomeone } = await import("../../module/dialogs/add-someone.js");
 
 /** The real English table, kept from before the suite's `beforeEach` replaces `globalThis.game`. */
 const TABLE = globalThis.game.i18n;
@@ -1674,7 +1678,7 @@ describe("popping a map out into a browser window of its own", () => {
 	it("says the other way while the map is out", () => {
 		const app = new RelationshipMapWindow(entryFor(TWO_PEOPLE), {});
 		expect(app._detachControl().label).toBe("Pop out");
-		app._relmapHost = { primary: true, win: {} };
+		app._detachedHost = { primary: true, win: {} };
 		expect(app._detachControl()).toEqual({ label: "Pop back in", icon: "fa-solid fa-arrow-down-to-square" });
 	});
 
@@ -1690,7 +1694,7 @@ describe("popping a map out into a browser window of its own", () => {
 		const app = new RelationshipMapWindow(entryFor(TWO_PEOPLE), {});
 		app.position = { left: 40, top: 30, width: 900, height: 700 };
 		const focus = vi.fn();
-		app._relmapHost = { primary: true, win: { focus } };
+		app._detachedHost = { primary: true, win: { focus } };
 		expect(app.setPosition({ left: 0, top: 0, width: 10, height: 10 })).toEqual({ left: 40, top: 30, width: 900, height: 700 });
 		await app.minimize();
 		await app.maximize();
@@ -2159,11 +2163,6 @@ describe("the plan a render is drawn from", () => {
 		// TAKEN, not cached. A plan held past its own render is a board drawn from a map that has
 		// moved on, which is the one thing `_plan` refuses to do.
 		expect(app._takePlan()).toBeNull();
-	});
-
-	it("still answers with a fresh sheet for a caller that never went through getData", () => {
-		const { app } = windowFor(MAP);
-		expect(app._boardSize().width).toBeGreaterThan(0);
 	});
 });
 
@@ -2661,7 +2660,7 @@ describe("making a new person from the board", () => {
 		asGM();
 		const { app, entry } = windowFor();
 		const create = vi.fn(async () => NEWCOMER);
-		await app._createPerson(create);
+		await makeSomeone(app._addView(), { create });
 		expect(create).toHaveBeenCalled();
 		expect(entry.updates).toHaveLength(1);
 		const values = Object.entries(entry.updates[0]);
@@ -2671,7 +2670,7 @@ describe("making a new person from the board", () => {
 	it("writes nothing when the dialog is backed out of", async () => {
 		asGM();
 		const { app, entry } = windowFor();
-		await app._createPerson(async () => null);
+		await makeSomeone(app._addView(), { create: async () => null });
 		expect(entry.updates).toEqual([]);
 	});
 
@@ -2687,7 +2686,7 @@ describe("making a new person from the board", () => {
 			asPlayer();
 			globalThis.Actor = { canUserCreate: () => true };
 			const { app, entry } = windowFor();
-			await app._createPerson(async () => NEWCOMER);
+			await makeSomeone(app._addView(), { create: async () => NEWCOMER });
 			expect(entry.updates).toHaveLength(1);
 		});
 
@@ -2723,7 +2722,7 @@ describe("making a new person from the board", () => {
 			globalThis.Actor = { canUserCreate: () => false };
 			const { app, entry } = windowFor();
 			const create = vi.fn(async () => NEWCOMER);
-			await app._createPerson(create);
+			await makeSomeone(app._addView(), { create });
 			globalThis.game.actors = { contents: [{ uuid: "Actor.other", name: "Other", type: "npc" }] };
 			const pick = vi.fn(async () => PICKED_ASIDE);
 			await app._addPerson(pick, create);
@@ -2739,7 +2738,7 @@ describe("making a new person from the board", () => {
 		asGM();
 		const entry = TWO_BOARDS();
 		const { app } = windowFor(null, { entry, pageId: "p1" });
-		await app._createPerson(async () => { app._pageId = "p2"; return NEWCOMER; });
+		await makeSomeone(app._addView(), { create: async () => { app._pageId = "p2"; return NEWCOMER; } });
 		expect(entry.pages.contents.every(page => page.updates.length === 0)).toBe(true);
 		expect(globalThis.ui.notifications.info).toHaveBeenCalledWith(expect.stringContaining("Newt"));
 	});
@@ -4313,15 +4312,17 @@ describe("Ctrl+Z on the relationship map", () => {
 		const { app } = ready();
 		delete app._stepHistory;
 		let release;
-		app._stepHistoryNow = vi.fn(() => new Promise(done => { release = done; }));
+		// The first step held in its flush, which is the first thing a step does (`stepBoard`).
+		app._flushHeld = vi.fn(() => new Promise(done => { release = done; }));
 		const first = app._stepHistory("back");
 		expect(await app._stepHistory("back")).toBe(false);
-		expect(app._stepHistoryNow).toHaveBeenCalledTimes(1);
-		release(true);
-		expect(await first).toBe(true);
+		expect(app._flushHeld).toHaveBeenCalledTimes(1);
+		release();
+		await first;
 		// And the next press, once the first has landed, is a step like any other.
-		app._stepHistoryNow = vi.fn(async () => true);
-		expect(await app._stepHistory("back")).toBe(true);
+		app._flushHeld = vi.fn(async () => {});
+		await app._stepHistory("back");
+		expect(app._flushHeld).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -5123,15 +5124,15 @@ describe("how heavily this reader wants the board drawn", () => {
 	 * assertion about the order they are offered in -- so re-ordering the dials for the way a
 	 * reader meets them failed three tests that had no opinion on it. The one test that IS about
 	 * that order says so out loud, once, above. */
-	const pctOf = (app, key) => app._weightDials().find(r => r.key === key).pct;
+	const pctOf = (app, key) => weightDials().find(r => r.key === key).pct;
 
 	it("opens at the sheet's own answer, with nothing to go back to", () => {
-		const { app } = dialled();
-		const rows = app._weightDials();
+		dialled();
+		const rows = weightDials();
 		// A stroke, the head on its end, then the words along it. See `RELMAP_WEIGHTS`.
 		expect(rows.map(r => r.key)).toEqual(["name", "word", "line", "head"]);
 		// Two runs on the footer, the rule and the captions box between them: the names, then the line.
-		const runs = app._weightRuns();
+		const runs = weightRuns();
 		expect(runs.weightsBefore.map(r => r.key)).toEqual(["name"]);
 		expect(runs.weightsAfter.map(r => r.key)).toEqual(["word", "line", "head"]);
 		expect(rows.every(r => r.pct === RELMAP_WEIGHT_BASE)).toBe(true);
@@ -5182,7 +5183,7 @@ describe("how heavily this reader wants the board drawn", () => {
 		expect(pctOf(app, "head")).toBe(RELMAP_WEIGHT_BASE);
 		expect(pctOf(app, "word")).toBe(RELMAP_WEIGHT_BASE);
 		await press(app, "line", -1);
-		expect(app._weightDials().every(r => r.pct === RELMAP_WEIGHT_BASE)).toBe(true);
+		expect(weightDials().every(r => r.pct === RELMAP_WEIGHT_BASE)).toBe(true);
 	});
 
 	// THE PRESS IS REMEMBERED IN THIS BROWSER AND NOWHERE ELSE. The map itself must not be
@@ -5403,7 +5404,7 @@ describe("the arrow keys, the server and the undo", () => {
 	it("writes the arrow keys' last moves before it takes anything back", async () => {
 		const { app, entry } = windowFor(structuredClone(TWO_PEOPLE));
 		app._pendingNudge.set("elena", { x: 44, y: 30 });
-		await app._stepHistoryNow("back");
+		await app._stepHistory("back");
 		// The nudge is written first, and is then the step the undo takes back: Elena goes home.
 		expect(entry.updates).toHaveLength(2);
 		expect(Object.entries(entry.updates[0]).find(([key]) => key.endsWith(".elena.x"))?.[1]).toBe(44);
@@ -6157,18 +6158,23 @@ describe("an undo pressed while a bar is still writing", () => {
 		const { app } = windowFor(structuredClone(TWO_PEOPLE));
 		const order = [];
 		let land;
-		// The blur's write, already sent through the window's one write path when the undo starts.
-		app._writeNow = () => new Promise(done => { land = done; }).then(() => { order.push("label landed"); return true; });
-		app._write(nodePatch("elena", { subtitle: "Iron Knight" }));
+		// The blur's write, already on its way and kept by the board's history when the undo starts, as
+		// the window's one write path keeps every write (`writeToBoard`).
+		app._history.track(new Promise(done => { land = done; }).then(() => { order.push("label landed"); return true; }));
 		app._personBar = { flush: vi.fn(() => undefined) };
 		app._writeNudge = async () => { order.push("nudges"); };
 		app._writeSeats = async () => {};
-		const step = app._stepHistoryNow("back");
+		vi.spyOn(app._history, "walk").mockImplementation(async () => {
+			order.push("walk");
+			return { outcome: "nothing", entry: null };
+		});
+		const step = app._stepHistory("back");
 		await Promise.resolve();
-		expect(order).toEqual([]);
+		expect(order).not.toContain("walk");
 		land();
 		await step;
-		expect(order).toEqual(["label landed", "nudges"]);
+		// Every held edit written, THEN every write in the air landed, and only then the stack looked at.
+		expect(order).toEqual(["nudges", "label landed", "walk"]);
 		// Let go of once it has landed, so the next undo has nothing to wait for.
 		expect(app._history.writing).toBe(0);
 	});
@@ -6180,17 +6186,20 @@ describe("an undo pressed while a bar is still writing", () => {
 		const { app: two } = windowFor(undefined, { entry });
 		const order = [];
 		let land;
-		one._writeNow = () => new Promise(done => { land = done; }).then(() => { order.push("label landed"); return true; });
-		one._write(nodePatch("elena", { subtitle: "Iron Knight" }));
+		one._history.track(new Promise(done => { land = done; }).then(() => { order.push("label landed"); return true; }));
 		two._personBar = { flush: vi.fn(() => undefined) };
 		two._writeNudge = async () => { order.push("nudges"); };
 		two._writeSeats = async () => {};
-		const step = two._stepHistoryNow("back");
+		vi.spyOn(two._history, "walk").mockImplementation(async () => {
+			order.push("walk");
+			return { outcome: "nothing", entry: null };
+		});
+		const step = two._stepHistory("back");
 		await Promise.resolve();
-		expect(order).toEqual([]);
+		expect(order).not.toContain("walk");
 		land();
 		await step;
-		expect(order).toEqual(["label landed", "nudges"]);
+		expect(order).toEqual(["nudges", "label landed", "walk"]);
 	});
 });
 

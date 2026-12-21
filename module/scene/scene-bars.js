@@ -25,7 +25,6 @@ import { MODULE_ID } from "../module-id.js";
 import { localize } from "../utils/i18n.js";
 import { renderTemplate } from "../utils/foundry-compat.js";
 import { windowClasses } from "../utils/window-theme.js";
-import { personOnBoard } from "../utils/portrait.js";
 import { RelmapTieBar } from "../utils/relmap-tie-bar.js";
 import { RelmapGroupBar } from "../utils/relmap-group-bar.js";
 import { RelmapPersonBar } from "../utils/relmap-person-bar.js";
@@ -47,11 +46,8 @@ const BAR_SELECTORS = [".relmap-tiebar", ".relmap-groupbar", ".relmap-personbar"
 /** The class the Scene's layer of bars carries, beside the window's own classes. */
 const SCENE_BARS_CLASS = "relmap-scene-bars";
 
-/** A person's live name, as the faces show it. */
-const nameOf = (graph, id) => {
-	const node = graph?.nodes?.[id];
-	return node ? personOnBoard(node).name : "";
-};
+/** The room the bars are laid in, over the part of the screen core's interface leaves clear (`fit`). */
+const SCENE_ROOM_CLASS = "relmap-scene-room";
 
 /** The gap kept between a bar's room and core's interface round it, in CSS pixels. */
 const CLEAR_GAP_PX = 8;
@@ -123,8 +119,8 @@ export function canvasSurface(sheet, room = () => ({ left: 0, top: 0, width: glo
  * The layer hands in what only it knows: `host.doc()` and `host.entry()` (the board's page and its map),
  * `host.graph()` (the board as stored, with anything this reader has in the air laid on it), `host.plan()`
  * and `host.frame()` (what is drawn and where), `host.canEdit()`, `host.write(patch, opts)` (a write
- * through the board's history), `host.repaint()` (draw again soon), `host.sayLine(id, said)` (words typed
- * on one line, shown on it at once), and `host.picked({edge, group, person})`
+ * through the board's history), `host.repaint()` (draw again soon), `host.sayLine(id, said)` and
+ * `host.sayPerson(id)` (a line's words or a person's label, shown at once), and `host.picked({edge, group, person})`
  * (mark what a bar is holding).
  */
 export class SceneBars {
@@ -137,7 +133,7 @@ export class SceneBars {
 		/** The words being typed on a line, shown on it before they are written: `{id, said}`. */
 		this._saying = null;
 		/** The person bar's change, shown and not written, and one saved, on its way. */
-		this.personDraft = new PersonDraft(() => host.repaint());
+		this.personDraft = new PersonDraft(() => host.sayPerson(this.person?.id));
 		/** A line or group just made, to take hold of once a paint has it in. */
 		this._pending = null;
 		this._mounting = null;
@@ -161,10 +157,10 @@ export class SceneBars {
 	 */
 	fit() {
 		this._room = clearArea();
-		const view = this.root?.querySelector?.(".relmap-view");
-		if (!view) return;
+		const room = this.root?.querySelector?.(`.${SCENE_ROOM_CLASS}`);
+		if (!room) return;
 		const { left, top, width, height } = this._room;
-		Object.assign(view.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+		Object.assign(room.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
 	}
 
 	get bars() {
@@ -200,14 +196,18 @@ export class SceneBars {
 		const root = document.createElement("div");
 		root.className = [...windowClasses("relmap-app"), SCENE_BARS_CLASS].join(" ");
 		root.dataset.relmapScene = MODULE_ID;
+		// The window template's root, so every `.relmap …` rule that dresses its bars reaches these.
 		const map = document.createElement("div");
 		map.className = "relmap labels-all";
 		map.setAttribute("style", boardRootStyle(scales));
-		const view = document.createElement("div");
-		view.className = "relmap-view";
+		// ⚠ A ROOM OF ITS OWN, NOT THE WINDOW'S VIEWPORT. `.relmap-view` is the board's page,
+		// clipped and grabbed to pan; nothing of that is wanted over the canvas. The bars are handed
+		// this as the box they are kept in (`view`, in `_build`).
+		const room = document.createElement("div");
+		room.className = SCENE_ROOM_CLASS;
 		for (const sel of BAR_SELECTORS) {
 			const bar = made.content.querySelector(sel);
-			if (bar) view.append(bar);
+			if (bar) room.append(bar);
 		}
 		// WHICH BOARD OF THE MAP THIS SCENE SHOWS, and the others to go to: the window's tabs, over the
 		// top of the canvas. Filled by `paintBoards`.
@@ -218,8 +218,8 @@ export class SceneBars {
 		const strip = document.createElement("div");
 		strip.className = "relmap-pages-strip";
 		boards.append(strip);
-		view.append(boards);
-		map.append(view);
+		room.append(boards);
+		map.append(room);
 		root.append(map);
 		// Just over the canvas and under core's interface, as its token HUD is: a sibling of the board.
 		const board = document.getElementById("board");
@@ -240,12 +240,14 @@ export class SceneBars {
 		this._wireBoards(root.querySelector(".relmap-scene-boards"));
 		const canEdit = () => host.canEdit();
 		const surface = () => this._surface;
+		const view = root.querySelector(`.${SCENE_ROOM_CLASS}`);
 		// What every view's bars are told alike (relmap-edits.js), said in core's notifications here.
 		const shared = barHandlers({ doc: host.doc, entry: host.entry, write: host.write });
 		this.tie = new RelmapTieBar(root, {
 			...shared.tie,
 			surface,
-			tieAt: id => tieInfo(host.graph(), host.plan()?.shapes?.get(id), id, nameOf),
+			view,
+			tieAt: id => tieInfo(host.graph(), host.plan()?.shapes?.get(id), id),
 			// The words typed, on the line at once, while the write waits out its breath. Kept for the
 			// overlay too, so a repaint meanwhile (somebody else's write) still shows them.
 			onSaying: (id, said) => {
@@ -262,6 +264,7 @@ export class SceneBars {
 		this.group = new RelmapGroupBar(root, {
 			...shared.group,
 			surface,
+			view,
 			groupAt: id => this._groupAt(id),
 			// Nobody is selected on a Scene, so there is nobody to put in or take out.
 			onMembers: () => {},
@@ -273,6 +276,7 @@ export class SceneBars {
 		this.person = new RelmapPersonBar(root, {
 			...shared.person,
 			surface,
+			view,
 			personAt: id => this._personAt(id),
 			onPreview: (id, change) => this.personDraft.preview(id, change),
 			// One write and one step, held on the board until it lands, as the window's.
@@ -395,7 +399,7 @@ export class SceneBars {
 		const painted = this.host.graph();
 		if (!plan || !painted?.nodes?.[id]) return null;
 		return personInfo({
-			id, painted, stored: this.host.stored(), board: plan.board, nameScale: plan.scales?.name, nameOf,
+			id, painted, stored: this.host.stored(), board: plan.board, nameScale: plan.scales?.name,
 		});
 	}
 

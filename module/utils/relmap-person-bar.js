@@ -34,6 +34,7 @@ import { escHtml as esc } from "./strings.js";
 import { closeSuggestionMenu, openSuggestionMenu } from "./suggestion-menu.js";
 import { localize } from "./i18n.js";
 import { hostWindow, notifyNear } from "./detached-window.js";
+import { loadChipImage } from "./chip-image.js";
 import { normalizeHex, resolveInkHex } from "../relmap/relmap-ink.js";
 import {
 	RELMAP_INK_DEFAULT, RELMAP_SIDE_DEFAULT, RELMAP_SUBTITLE_LINES, chipImageOf, chipImageProblem, chipNameOf,
@@ -112,6 +113,7 @@ export class RelmapPersonBar extends RelmapBoardBar {
 	 * @param {HTMLElement} root  the window's root element.
 	 * @param {object} handlers
 	 * @param {Function} handlers.surface  `() => ZoomPanSurface|null`.
+	 * @param {HTMLElement} [handlers.view]  the element the bar is kept inside (RelmapBoardBar).
 	 * @param {Function} handlers.personAt  `id => {node, at}|null`: the person as painted now, and the
 	 *        point on the board (percentages) the bar's top edge is centred on. Null when they are gone,
 	 *        which closes the bar.
@@ -141,7 +143,7 @@ export class RelmapPersonBar extends RelmapBoardBar {
 	 * @param {Function} [handlers.canBrowse]  `() => boolean`: whether the reader may browse files now.
 	 */
 	constructor(root, {
-		surface, personAt, onSave, onPreview, onPicked, canEdit = () => true,
+		surface, view, personAt, onSave, onPreview, onPicked, canEdit = () => true,
 		library, onNewChip, onDropChip, onNudged, onNeedName, italicDefault, onBrowseImage, onBadImage,
 		canBrowse,
 	} = {}) {
@@ -150,7 +152,7 @@ export class RelmapPersonBar extends RelmapBoardBar {
 			bar: ".relmap-personbar",
 			press: "relmap-pbar",
 			writing: { field: "subtitle", key: "subtitle" },
-		}, { surface, onPicked, canEdit });
+		}, { surface, view, onPicked, canEdit });
 		this._personAt = personAt ?? (() => null);
 		this._onSave = onSave ?? (() => {});
 		this._onPreview = onPreview ?? (() => {});
@@ -969,9 +971,10 @@ export class RelmapPersonBar extends RelmapBoardBar {
 	}
 
 	/**
-	 * Load the image the way the chip will: a mask is fetched in CORS mode, so an address on another
-	 * server that will not share it draws nothing, even where an ordinary <img> would show it. One given
-	 * up on (`CHIP_IMAGE_PROBE_MS`) counts as not loading.
+	 * Load the image the way the chip will, with the Scene's own loader (`loadChipImage`): a mask is
+	 * fetched in CORS mode, so an address on another server that will not share it draws nothing, even
+	 * where an ordinary <img> would show it. One given up on (`CHIP_IMAGE_PROBE_MS`) counts as not loading.
+	 * Settled a microtask after the image answers, even one that answers at once: Save waits on `done`.
 	 *
 	 * @returns {{icon: string, state: string, opaque: boolean, done: Promise}|null}  the fetch, which Save
 	 *          waits on (`_saveChip`); null where there is no way to fetch one, and it is taken as it is.
@@ -980,22 +983,10 @@ export class RelmapPersonBar extends RelmapBoardBar {
 		const Img = hostWindow(this.el).Image ?? globalThis.Image;
 		if (typeof Img !== "function") return null;
 		const probe = { icon, state: "loading", opaque: false, done: null };
-		probe.done = new Promise(resolve => {
-			const img = new Img();
-			let timer = 0;
-			const settle = state => {
-				if (probe.state !== "loading") return;
-				clearTimeout(timer);
-				img.onload = img.onerror = null;
-				probe.state = state;
-				if (state === "ok") probe.opaque = imageIsOpaque(img, img.ownerDocument ?? globalThis.document);
-				resolve(probe);
-			};
-			img.crossOrigin = "anonymous";
-			img.onload = () => settle("ok");
-			img.onerror = () => settle("bad");
-			timer = setTimeout(() => settle("bad"), CHIP_IMAGE_PROBE_MS);
-			img.src = icon;
+		probe.done = loadChipImage(icon, { Img, wait: CHIP_IMAGE_PROBE_MS }).then(img => {
+			probe.state = img ? "ok" : "bad";
+			if (img) probe.opaque = imageIsOpaque(img, img.ownerDocument ?? globalThis.document);
+			return probe;
 		});
 		this._probe = probe;
 		probe.done

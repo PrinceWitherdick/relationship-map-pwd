@@ -248,7 +248,7 @@
    ⚠ AND BENEATH EVERYTHING ELSE IN IT. The z-index it brought from the main window, or the next one core
    gives it, would put a board the size of the window over the sheets and questions it opens there,
    with nothing of theirs left showing to bring them back. Core keeps a detached window's own primary
-   at the back the same way (module/utils/relmap-dialog.js `bringToTop`). */
+   at the back the same way (module/utils/detached-window.js, `DetachableWindow` `bringToTop`). */
 .relmap-app.relmap-detached {
 	position: fixed;
 	z-index: 0 !important;
@@ -2466,12 +2466,17 @@ button.relmap-chip:focus-visible,
 	gap: 4px;
 }
 
-.relmap-chipform-name {
+/* The chip's name, and under the grid its image's path (`.relmap-chipform-path`): two boxes as tall as
+   the grid's squares, in the bar's type. */
+.relmap-chipform-name,
+.relmap-chipform-path {
 	flex: 1 1 auto;
-	min-width: 8em;
 	height: 26px;
 	margin: 0;
 	font-size: 13px;
+}
+.relmap-chipform-name {
+	min-width: 8em;
 }
 
 .relmap-chipform-btn {
@@ -2526,14 +2531,10 @@ button.relmap-chip:focus-visible,
 	gap: 2px;
 }
 
-/* AN ICON OF THE TABLE'S OWN, as a path, under the grid: a box as tall as the grid's squares, and the
-   file browser's button one of them. */
+/* AN ICON OF THE TABLE'S OWN, as a path, under the grid, with the file browser's button one of the grid's
+   squares beside it. Sized with the name box above. */
 .relmap-chipform-path {
-	flex: 1 1 auto;
 	min-width: 0;
-	height: 26px;
-	margin: 0;
-	font-size: 13px;
 }
 .relmap-chipform-path[aria-invalid="true"] {
 	border-color: var(--relmap-danger-border);
@@ -3264,6 +3265,15 @@ button.relmap-subtitle:focus-visible {
 	gap: 0.3em;
 	max-width: calc(100% - 12px);
 	padding: 0.3em 0.45em;
+}
+
+/* THE BARS' PANEL, worn by everything floated over the board: the three bars, Arrange's bar, and a
+   Scene's row of boards. One rule, so a change to the panel cannot leave one of them in the old dress. */
+.relmap-tiebar,
+.relmap-groupbar,
+.relmap-personbar,
+.relmap-forcebar,
+.relmap-scene-bars .relmap-scene-boards {
 	border: 1px solid var(--relmap-rule);
 	border-radius: var(--relmap-radius-lg);
 	background: var(--relmap-panel);
@@ -3296,10 +3306,6 @@ button.relmap-subtitle:focus-visible {
 	gap: 0.4em;
 	max-width: calc(100% - 16px);
 	padding: 0.3em 0.45em;
-	border: 1px solid var(--relmap-rule);
-	border-radius: var(--relmap-radius-lg);
-	background: var(--relmap-panel);
-	box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
 }
 
 .relmap-forcebar[hidden] { display: none; }
@@ -5022,10 +5028,12 @@ textarea.relmap-tiebar-words:disabled,
    ⚠ THE LAYER TAKES NO PRESSES, ONLY ITS BARS DO. It covers the whole screen, and a press anywhere
    else on it belongs to the canvas underneath: the board, the tokens, the ruler.
 
-   The viewport here is the part of the screen core's interface leaves clear (`clearArea`): the bars are
-   placed in its pixels (`canvasSurface`), and a bar near an edge is kept inside it, as it is kept inside
-   the window's board, so none ends up under the hotbar or the sidebar. Nothing of the window's own
-   viewport is wanted: its page ground, its clipping, its grab cursor. */
+   The bars stand in a room of their own (`.relmap-scene-room`), the part of the screen core's
+   interface leaves clear (`clearArea`): they are placed in its pixels (`canvasSurface`), and a bar near
+   an edge is kept inside it, as it is kept inside the window's board, so none ends up under the hotbar
+   or the sidebar. Not the window's viewport class, whose page ground, clipping and grab cursor are
+   nothing wanted here. Between the two, the window's root (`.relmap`), so the rules scoped to
+   it reach these bars too (tests/styles/relationship-map-scene-bars.test.js). */
 .relmap-scene-bars {
 	position: fixed;
 	inset: 0;
@@ -5035,25 +5043,34 @@ textarea.relmap-tiebar-words:disabled,
 	font-family: var(--relmap-font);
 	font-size: var(--font-size-14, 14px);
 }
+/* A block, not the window's grid of strip, board and footer: the room is all it holds. */
 .relmap-scene-bars > .relmap {
 	display: block;
 	height: 100%;
 }
 /* Laid over the part of the screen core's interface leaves clear, by `SceneBars#fit`; the whole screen
    until it has measured. */
-.relmap-scene-bars .relmap-view {
+.relmap-scene-room {
 	position: absolute;
 	left: 0;
 	top: 0;
 	width: 100%;
 	height: 100%;
-	overflow: visible;
-	background: none;
-	cursor: auto;
-	touch-action: auto;
 }
 .relmap-scene-bars :is(.relmap-tiebar, .relmap-groupbar, .relmap-personbar, .relmap-forcebar) {
 	pointer-events: auto;
+}
+
+/* ⚠ CORE'S BUTTON HEIGHT IS OFF EVERY BUTTON HERE. Outside a window core's bare `button` rule pins
+   `height` and `min-height` to its own fixed size (28px), which in a window its compatibility layer
+   lets go: Put back and Keep, and a board's tab, were too short for their padded, trimmed words and read
+   1.5px and 1.8px low (measured at 1x, 1.25x and 1.5x), and a control sized under it (a dial's 1.35em
+   arrows, the 26px squares) is held up to it by the `min-height`. Let go here too, so each sizes as it
+   does in the window. At a bare button's weight (`:where`), so every control of the bars that names a
+   height of its own keeps it; core's rule is layered and loses to it anyway. */
+:where(.relmap-scene-bars) button {
+	height: auto;
+	min-height: 0;
 }
 
 /* WHICH BOARD OF THE MAP THIS SCENE SHOWS, and the others a press away (`SceneBars#paintBoards`): the
@@ -5066,39 +5083,20 @@ textarea.relmap-tiebar-words:disabled,
 	transform: translateX(-50%);
 	max-width: calc(100% - 16px);
 	padding: 0 0.45em;
-	border: 1px solid var(--relmap-rule);
-	border-radius: var(--relmap-radius-lg);
-	background: var(--relmap-panel);
-	box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
 	pointer-events: auto;
 }
 /* `display: flex` from the window's strip beats the attribute on its own. */
 .relmap-scene-bars .relmap-scene-boards[hidden] { display: none; }
 
-/* ⚠ A TAB'S WORDS CENTRED ON THEIR CAPITALS, in its own height. Outside a window core fixes every button
-   at 28px, and the window's tab, sized for the row it stands in there, ran out of the bottom of that:
-   its words read 1.8px low (measured at 1x, 1.25x and 1.5x). So the tab takes its own height here, and
-   its name (a span, unlike the window's) is trimmed to its capitals, with the trim given back as padding,
-   as the window's tool labels are (`.relmap-tool > span`). */
-.relmap-scene-bars .relmap-scene-boards .relmap-page {
-	height: auto;
-	min-height: 0;
-}
+/* ⚠ A TAB'S WORDS CENTRED ON THEIR CAPITALS. Its name (a span, unlike the window's) is trimmed to its
+   capitals, with the trim given back as padding, as the window's tool labels are
+   (`.relmap-tool > span`). */
 @supports (text-box: trim-both cap alphabetic) {
 	.relmap-scene-boards .relmap-page > span {
 		display: block;
 		text-box: trim-both cap alphabetic;
 		padding-block: calc((1lh - 1cap) / 2);
 	}
-}
-
-/* ⚠ CORE'S BUTTON HEIGHT IS OFF ARRANGE'S PRESSES HERE. Outside a window core sets every button to its
-   own fixed height (28px), shorter than Put back and Keep need for their padded, trimmed words, which
-   then ran out of the bottom and read 1.5px low (measured at 1x, 1.25x and 1.5x). In the window core
-   lets them size to what they hold, and so does this. */
-.relmap-scene-bars .relmap-forcebar .relmap-tool {
-	height: auto;
-	min-height: 0;
 }
 
 /* ── Map tools: the window's footer, for a board on a Scene ──────────────────────────────────────────

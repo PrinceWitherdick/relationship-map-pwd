@@ -28,6 +28,8 @@ import { RELMAP_WEIGHT_SETTING } from "./module/relmap/relmap-weights.js";
 const TEMPLATES = [
 	"modules/relationship-map-pwd/templates/dialogs/relationship-map.hbs",
 	"modules/relationship-map-pwd/templates/dialogs/partials/relationship-map-board.hbs",
+	// The weight dial, a partial of the map window's footer and of Map tools, both of which name it by this path.
+	"modules/relationship-map-pwd/templates/dialogs/partials/relationship-map-dial.hbs",
 	"modules/relationship-map-pwd/templates/dialogs/person-picker.hbs",
 	"modules/relationship-map-pwd/templates/dialogs/scene-tools.hbs",
 ];

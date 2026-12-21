@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 import {
-	changedSavedFace, everyBoard, freshFacePatch, keepDeadChipsCurrent, keepSavedFacesCurrent, sweepStaleFaces,
+	changedFace, changedSavedFace, everyBoard, freshFacePatch, keepDeadChipsCurrent, keepSavedFacesCurrent, sweepStaleFaces,
 } from "../../module/relmap/relmap-faces.js";
 import { readGraph } from "../../module/relmap/relmap-doc.js";
 import { deathEffectActor, isDeadActor } from "../../module/relmap/relmap-dead.js";
@@ -93,6 +93,15 @@ describe("which actor changes reach the saved copy", () => {
 		// The crop is read live off the actor and never saved on the node.
 		expect(changedSavedFace({ flags: { "relationship-map-pwd": { portraitFrame: {} } } })).toBe(false);
 		expect(changedSavedFace(null)).toBe(false);
+	});
+
+	// The one question every view of a board asks before it draws a face again.
+	it("redraws a face for its name or its picture, and never for anything else", () => {
+		expect(changedFace({ name: "x" })).toBe(true);
+		expect(changedFace({ img: "x.webp" })).toBe(true);
+		expect(changedFace({ flags: { "relationship-map-pwd": { somethingElse: 1 } } })).toBe(false);
+		expect(changedFace({ system: { hp: { value: 3 } } })).toBe(false);
+		expect(changedFace(null)).toBe(false);
 	});
 });
 

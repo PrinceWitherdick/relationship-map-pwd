@@ -33,7 +33,7 @@ beforeAll(async () => {
 	({ SceneToolsWindow, toggleSceneTools } = await import("../../module/scene/SceneToolsWindow.js"));
 	({ createRelmapCanvasLayer } = await import("../../module/scene/RelmapCanvasLayer.js"));
 	({ addSomeone } = await import("../../module/dialogs/add-someone.js"));
-	({ weightRuns } = await import("../../module/dialogs/RelationshipMapWindow.js"));
+	({ weightRuns } = await import("../../module/relmap/relmap-footer.js"));
 });
 
 afterAll(() => {
@@ -126,18 +126,26 @@ describe("the Map tools window's markup", () => {
 		expect(dom(render(data({ canGrow: false }))).querySelector("[data-relmap-action='grow']")).toBeNull();
 	});
 
-	// The dial's buttons are the footer's, so the same painter and press serve both. Two copies of the
-	// markup, kept as one by this: the same but for the footer's hover tooltip, which Map tools has none of.
-	it("draws each dial's buttons as the window's footer does, less its tooltip", () => {
-		const buttons = (file, untip = false) => (read(file).match(/<button type="button" class="relmap-heft-(?:step|now)" data-relmap-action="weight"[\s\S]*?<\/button>/g) ?? [])
-			.map(html => (untip ? html.replace(/\s*data-tooltip(?:-text)?="[^"]*"/g, "") : html).replace(/\s+/g, " "));
-		const footer = buttons(WINDOW_TEMPLATE, true);
-		expect(footer).toHaveLength(3);
-		expect(buttons(TOOLS_TEMPLATE)).toEqual(footer);
+	// The dial's buttons are the footer's, so the same painter and press serve both: ONE partial
+	// (templates/dialogs/partials/relationship-map-dial.hbs), drawn by both templates, with the footer's
+	// glyph and tooltips asked for there and left off here.
+	it("draws each dial with the window footer's own partial, less its glyph and tooltip", () => {
+		const PARTIAL = /\{\{> "modules\/relationship-map-pwd\/templates\/dialogs\/partials\/relationship-map-dial\.hbs"([^}]*)\}\}/g;
+		const invoked = file => [...read(file).matchAll(PARTIAL)].map(m => m[1].trim());
+		expect(invoked(WINDOW_TEMPLATE)).toEqual(["mark=true tips=true", "mark=true tips=true"]);
+		expect(invoked(TOOLS_TEMPLATE)).toEqual([""]);
+		// And neither template keeps a copy of the dial's buttons of its own.
+		for (const file of [WINDOW_TEMPLATE, TOOLS_TEMPLATE]) {
+			expect(read(file)).not.toMatch(/class="relmap-heft-(?:step|now)" data-relmap-action="weight"/);
+		}
+		const root = dom(render(data()));
+		expect(root.querySelector(".relmap-heft-mark")).toBeNull();
+		expect(root.querySelectorAll(".relmap-heft-dial")).toHaveLength(4);
 	});
 
 	it("shows no hover tooltip on anything", () => {
 		expect(read(TOOLS_TEMPLATE)).not.toMatch(/data-tooltip/);
+		expect(render(data())).not.toMatch(/data-tooltip/);
 	});
 });
 
@@ -283,7 +291,6 @@ describe("a Scene's layer, as the Map tools see it", () => {
 		globalThis.game.activeTool = "lines";
 		const { layer } = layerOver();
 		const state = layer.toolsState();
-		expect(state.name).toBe("The Court");
 		expect(state.tools.map(tool => tool.name)).toEqual(["arrange", "lines", "group"]);
 		expect(state.tools.find(tool => tool.pressed).name).toBe("lines");
 		// Another group of core's up: none of the map's three is picked.
