@@ -18,7 +18,9 @@ import { personOnBoard } from "../utils/portrait.js";
 import { openLinkedActorSheet } from "../utils/actor-link.js";
 import { touchesFlag } from "../utils/touches-flag.js";
 import { windowClasses } from "../utils/window-theme.js";
-import { boardMetricsOf, clampReach, cornerCursor, groupShapes, pctOf, pxOf } from "../utils/relmap-geometry.js";
+import {
+	boardMetricsOf, clampReach, cornerCursor, groupShapes, pctOf, pxOf, unnamedGroupName as unnamedGroup,
+} from "../utils/relmap-geometry.js";
 import { prefersReducedMotion } from "../utils/reduced-motion.js";
 import { RELMAP_FLAG, fanIndexes, nodePatch, withSpots } from "../relmap/relmap-store.js";
 import { canEditRelationshipMap, readGraph } from "../relmap/relmap-doc.js";
@@ -36,25 +38,26 @@ import { edgeNear, facesIn, outlineNear } from "./board-hits.js";
 import { RELMAP_WEIGHT_SETTING, weightScales } from "../relmap/relmap-weights.js";
 import { openRelationshipMap } from "../dialogs/RelationshipMapWindow.js";
 import { addSomeone } from "../dialogs/add-someone.js";
+import { pickPersonToLink } from "../dialogs/RelationshipLinkDialog.js";
 import { closeSceneTools, followSceneTools, toggleSceneTools } from "./SceneToolsWindow.js";
-import { edgeShapes } from "../utils/relmap-edges.js";
+import { captionPx, edgeShapes } from "../utils/relmap-edges.js";
 import { BoardGraphics } from "./board-graphics.js";
 import { boardPlan, edgeGeometry, litLines, outlineGeometry, planChange, planExtent, sayOnPlan } from "./board-plan.js";
 import { fontString, readBoardStyle, styleKey } from "./board-style.js";
 import { actsForDocument, isActingPrimaryGM } from "../utils/primary-gm.js";
-import { coreGeneration, deletionTarget } from "../utils/foundry-compat.js";
+import { deletionTarget } from "../utils/foundry-compat.js";
 import {
 	SCENE_BOARD_FLAG, boardForScene, canChangeScene, followTheBoard, grownSceneSize, sameFrame, sceneBoardOf, sceneHasBackground, sheetFrame,
 	showBoardOnScene, syncScenes, toBoard,
 } from "./scene-board.js";
 import { confirmDialog } from "../utils/reader-asks.js";
-import { coalesceFrame } from "../utils/coalesce.js";
+import { HostFrame } from "../utils/host-frame.js";
 
 /** The layer's name on the canvas (`canvas.relmap`), and its control's in the Scene controls. */
 export const RELMAP_LAYER = "relmap";
 
-/** What a group nobody has named is called on the board. */
-const unnamedGroup = () => localize("RELMAP.groups.unnamed");
+/** Tell the reader something, in core's notifications: what this layer says has no window to say it near. */
+const tell = (kind, message) => globalThis.ui?.notifications?.[kind]?.(message);
 
 /** Where the drawing sits in the primary group: above the Scene's own background, under tiles. */
 const SORT_LAYER = 100;
@@ -79,6 +82,11 @@ const PICKS = Object.freeze([
 	{ name: TOOLS.group, icon: "fa-regular fa-object-group", hint: "RELMAP.scene.group", label: "RELMAP.groups.tool", editor: true },
 ]);
 
+/** The `PICKS` offered to a reader who may (`editor`) or may not change the board. */
+function picksFor(editor) {
+	return PICKS.filter(pick => editor || !pick.editor);
+}
+
 /** How far off a line's stroke or a group's outline a press may land and still take hold of it, in screen pixels. */
 const REACH_PX = 6;
 
@@ -95,7 +103,7 @@ let captionsHidden = false;
  * answer, asked of the board the layer shows (`canEdit`) and of the one the Scene controls are built for.
  */
 function canEditBoard(board) {
-	return !!board?.doc && canEditRelationshipMap(board.doc);
+	return canEditRelationshipMap(board?.doc);
 }
 
 /** Where each line's words were last painted (board px), by line id: the drag and Arrange keep them there. */
@@ -142,15 +150,13 @@ export function createRelmapCanvasLayer() {
 			} : {};
 			// THE HAND, DRAW LINES AND GROUP ON THE BAR, and in the Map tools window too: either picks them.
 			// Built from `PICKS`, the window's own list, so the two never name or draw them differently.
-			const picks = Object.fromEntries(PICKS.map((pick, i) => [pick, i])
-				.filter(([pick]) => editor || !pick.editor)
-				.map(([pick, i]) => [pick.name, {
-					name: pick.name,
-					order: i + 1,
-					title: pick.hint,
-					icon: pick.icon,
-					onChange: () => canvas[RELMAP_LAYER]?.toolChanged(),
-				}]));
+			const picks = Object.fromEntries(picksFor(editor).map(pick => [pick.name, {
+				name: pick.name,
+				order: PICKS.indexOf(pick) + 1,
+				title: pick.hint,
+				icon: pick.icon,
+				onChange: () => canvas[RELMAP_LAYER]?.toolChanged(),
+			}]));
 			const drawing = editor ? {
 				// ARRANGE, as the window's: a switch beside the tools rather than one of them, so the hand,
 				// "Draw lines" and "Group" all go on working while the web moves. Kept in step with the Map
@@ -207,12 +213,9 @@ export function createRelmapCanvasLayer() {
 			this._owedRepaint = false;
 			this._landing = new Map();
 			this._repaint = foundry.utils.debounce(() => this.refresh(), RELMAP_SYNC_DEBOUNCE_MS);
-			/** A pan or zoom, drawn once a frame however many arrive in it (`onPan`). */
-			this._panFrame = coalesceFrame(() => {
-				this.graphics?.setZoom(this._zoom());
-				// The bars are in screen pixels, over a board that has just moved under them.
-				this.bars?.place();
-			}, "Relationship Map | relationship map on a Scene, pan:");
+			/** A pan or zoom, drawn once a frame however many arrive in it (`onPan`). The canvas is always
+			 *  in the main window. */
+			this._panFrame = new HostFrame(() => globalThis);
 			/** The map's bars over the canvas, made the first time one is wanted on a Scene. */
 			this.bars = null;
 			/** With "Draw lines" picked, who a click has picked to draw from, or "". */
@@ -423,8 +426,8 @@ export function createRelmapCanvasLayer() {
 			const style = this.boardStyle;
 			const said = edge?.label;
 			if (!graphics || graphics.destroyed || !style?.caption || typeof said !== "string" || !said) return null;
-			const word = Number(style.scales?.word) > 0 ? style.scales.word : 1;
-			const px = Number(edge.size) > 0 ? edge.size * word : style.caption.fontSize;
+			// No size of its own is the board's plain caption size: the canvas has no sheet to ask.
+			const px = captionPx(edge, style.scales?.word) || style.caption.fontSize;
 			const wide = Number(graphics.measure(style.caption, said, px));
 			return wide > 0 ? wide : null;
 		}
@@ -639,7 +642,14 @@ export function createRelmapCanvasLayer() {
 
 		/** Strokes and type kept to the zoom, once per frame however often the canvas pans. */
 		onPan() {
-			if (this.graphics) this._panFrame();
+			if (!this.graphics) return;
+			const draw = () => {
+				this.graphics?.setZoom(this._zoom());
+				// The bars are in screen pixels, over a board that has just moved under them.
+				this.bars?.place();
+			};
+			// With no frames to ask (a test), drawn at once.
+			if (!this._panFrame.ask(draw)) draw();
 		}
 
 		setCaptionsShown(shown) {
@@ -667,8 +677,7 @@ export function createRelmapCanvasLayer() {
 				doc: board?.doc ?? null,
 				captionsHidden,
 				forcesOn: !!this._forces,
-				tools: PICKS.filter(pick => canEdit || !pick.editor)
-					.map(pick => ({ ...pick, pressed: picked === pick.name })),
+				tools: picksFor(canEdit).map(pick => ({ ...pick, pressed: picked === pick.name })),
 			};
 		}
 
@@ -687,7 +696,6 @@ export function createRelmapCanvasLayer() {
 		addSomeone(seams = {}) {
 			const doc = this.board?.doc;
 			if (!doc || !this.canEdit) return null;
-			const tell = (kind, message) => globalThis.ui?.notifications?.[kind]?.(message);
 			return addSomeone({
 				doc,
 				current: () => this.board?.doc ?? null,
@@ -729,8 +737,11 @@ export function createRelmapCanvasLayer() {
 				return;
 			}
 			const was = { width: scene.width, height: scene.height };
+			// ONE COPY OF THE SCENE for every size tried: a clone copies every wall, token and tile on it,
+			// only for core's dimensions at another size to be read off it.
+			let copy = null;
 			const dimensionsOf = (width, height) => {
-				const copy = scene.clone();
+				copy ??= scene.clone();
 				copy.updateSource({ width, height });
 				return copy.getDimensions();
 			};
@@ -752,6 +763,8 @@ export function createRelmapCanvasLayer() {
 			if (!go || canvas.scene !== scene || scene.width !== was.width || scene.height !== was.height) return;
 			// Measured again now: the board may have been changed while the question was up.
 			const from = sheetFrame(canvas.dimensions, this.plan.board, this.graphics.extent());
+			// Copied again too: the Scene's grid or padding may have been changed while the question was up.
+			copy = null;
 			const to = sheetFrame(dimensionsOf(size.width, size.height), this.plan.board, this.graphics.extent());
 			try {
 				await scene.update({ ...size, ...followTheBoard(scene, from, to) });
@@ -998,17 +1011,15 @@ export function createRelmapCanvasLayer() {
 		 * A person's link handle clicked: ask who to draw a line to, out of everybody else on the board,
 		 * and draw it. The window's `_linkFrom`. An answer given after the Scene has moved on to another
 		 * board is dropped, and the reader told, rather than written onto a board nobody chose.
+		 *
+		 * @param {string} id
+		 * @param {{pick?: Function}} [seams]  what the tests stand in for, as `addSomeone`'s.
 		 */
-		async _linkFrom(id) {
+		async _linkFrom(id, { pick = pickPersonToLink } = {}) {
 			const doc = this.board?.doc;
 			if (!doc || !this.canEdit) return false;
 			// Asked as the window asks it (`askLinkTarget`); what is this layer's own is where it speaks.
-			const to = await askLinkTarget(readGraph(doc), id, {
-				// Imported here and not at the top only so a test can stand a chooser in for it (`vi.doMock`
-				// in tests/scene/board-layer.test.js): the layer loads the module anyway, through add-someone.js.
-				pick: async asked => (await import("../dialogs/RelationshipLinkDialog.js")).pickPersonToLink(asked),
-				notify: (kind, message) => ui.notifications?.[kind]?.(message),
-			});
+			const to = await askLinkTarget(readGraph(doc), id, { pick, notify: tell });
 			if (!to) return false;
 			if (this.board?.doc !== doc) {
 				ui.notifications?.info?.(localize("RELMAP.boardMoved"));
@@ -1558,7 +1569,7 @@ export function createRelmapCanvasLayer() {
 			if (!actor || !doc) return false;
 			const graph = readGraph(doc);
 			// Somebody already on the board is refused, and the reader told, as on the window's board.
-			const seated = personFor(graph, actor, spot, { notify: (kind, message) => ui.notifications?.[kind]?.(message) });
+			const seated = personFor(graph, actor, spot, { notify: tell });
 			if (!seated) return false;
 			return this.writeEdit(seated.patch, { label: seated.label, graph });
 		}
@@ -1705,7 +1716,7 @@ export function installSceneBoardHooks() {
 	Hooks.on("createJournalEntryPage", doc => onDoc(doc, null));
 	Hooks.on("deleteJournalEntryPage", doc => onDoc(doc, null));
 	Hooks.on("deleteJournalEntry", doc => onDoc(doc, null));
-	// A portrait follows its actor: a new name, picture or crop (`changedFace`, the window's own question),
+	// A portrait follows its actor: a new name or picture (`changedFace`, the window's own question),
 	// or the actor gone, or back again (an undo of the deletion). Only an actor on this board: any other in
 	// the world changing is nothing this Scene draws.
 	Hooks.on("updateActor", (actor, changed) => {
@@ -1773,37 +1784,48 @@ export function installSceneBoardHooks() {
  * go there as freely as anywhere. So the faint square round the middle was a border round nothing. The
  * edge of the canvas is a real one, and keeps its line.
  *
+ * CORE'S OUTLINE HIDDEN, NOT REDRAWN, and the canvas's edge drawn beside it in a line of the module's
+ * own (`CANVAS_EDGE`): putting core's back is then only showing it again (`outlineAsCore`), with nothing
+ * of how core draws it copied here to follow from one core to the next.
+ *
  * ⚠ FOUND BY ITS PLACE: the outline is the first child core gives the group on every draw (its
  * `_tearDown` empties the group first), and is not kept anywhere it could be named. Anything else there,
  * or a Scene with no padding (whose rectangle IS the canvas's edge), is left as core drew it.
  */
 export function outlineCanvasOnly(canvas) {
-	const outline = canvas?.interface?.children?.[0];
+	const group = canvas?.interface;
+	const outline = group?.children?.[0];
 	const rect = canvas?.dimensions?.rect;
 	if (!canvas?.scene?.padding || !rect || !(outline instanceof PIXI.Graphics) || outline.children?.length) return;
-	outline.clear().lineStyle(outlineStyle(canvas, 0.75)).drawShape(rect);
-	outline.relmapTrimmed = true;
+	if (outline.name === CANVAS_EDGE) return;
+	outline.visible = false;
+	let edge = group.children.find(child => child?.name === CANVAS_EDGE);
+	if (!edge) {
+		edge = new PIXI.Graphics();
+		edge.name = CANVAS_EDGE;
+		// Where core's stands, so it is drawn over and under what core's was.
+		group.addChildAt(edge, 1);
+	}
+	edge.clear().lineStyle(outlineStyle(canvas, 0.75)).drawShape(rect);
 }
 
 /**
- * Core's own outline drawn back, on a Scene that stopped showing a board while it was up: without a
- * redraw, the faint line `outlineCanvasOnly` took away would stay gone from an ordinary Scene.
- *
- * As core's `#drawOutline` draws it: the canvas's edge where there is padding, and the Scene's
- * rectangle inside, fainter beside an edge. v13 draws that inner line only on a Scene with no
- * background picture; v14 on every Scene. Only an outline this module trimmed is touched.
+ * Core's own outline back, on a Scene that stopped showing a board while it was up: without it, the
+ * faint line `outlineCanvasOnly` took away would stay gone from an ordinary Scene. Only a Scene this
+ * module trimmed is touched.
  */
 export function outlineAsCore(canvas) {
-	const outline = canvas?.interface?.children?.[0];
-	const { rect, sceneRect } = canvas?.dimensions ?? {};
-	if (!(outline instanceof PIXI.Graphics) || !outline.relmapTrimmed || !rect || !sceneRect) return;
-	const edge = canvas.scene?.padding !== 0;
-	const inner = coreGeneration() >= 14 || !canvas.scene?.background?.src;
-	outline.clear();
-	if (edge) outline.lineStyle(outlineStyle(canvas, 0.75)).drawShape(rect);
-	if (inner) outline.lineStyle(outlineStyle(canvas, edge ? 0.25 : 0.75)).drawShape(sceneRect).endFill();
-	delete outline.relmapTrimmed;
+	const group = canvas?.interface;
+	const edge = group?.children?.find?.(child => child?.name === CANVAS_EDGE);
+	if (!edge) return;
+	group.removeChild(edge);
+	edge.destroy();
+	const outline = group.children[0];
+	if (outline instanceof PIXI.Graphics) outline.visible = true;
 }
+
+/** The name of the line this module draws at the canvas's edge, in place of core's outline. */
+const CANVAS_EDGE = "relmapCanvasEdge";
 
 /** The line core outlines a Scene with, at the given strength. */
 function outlineStyle(canvas, alpha) {

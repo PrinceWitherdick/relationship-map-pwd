@@ -656,14 +656,18 @@ export class BoardGraphics extends PIXI.Container {
 	 * the zoom it is baked for moved on (`chipRasterPx`), and the old bake would otherwise stay in the
 	 * board's memory until the Scene goes. Only after a full `draw`, which `clear` came before: nothing
 	 * on the board shows the old one then, where a `relayout` keeps every other chip's sprite standing.
+	 * And a chip that draw did not draw at all (taken off everybody, or worn in another colour now) is
+	 * freed at every size.
 	 */
 	_dropTints() {
 		const drawn = this._tintsDrawn;
 		this._tintsDrawn = null;
-		for (const [chip, wanted] of drawn ?? []) {
-			const sizes = this._tints.get(chip);
-			for (const [px, baking] of sizes ?? []) {
-				if (wanted.has(px)) continue;
+		if (!drawn) return;
+		for (const [chip, sizes] of this._tints) {
+			const wanted = drawn.get(chip);
+			if (!wanted) this._tints.delete(chip);
+			for (const [px, baking] of sizes) {
+				if (wanted?.has(px)) continue;
 				sizes.delete(px);
 				baking.then(texture => {
 					if (!texture) return;
@@ -1374,7 +1378,7 @@ export class BoardGraphics extends PIXI.Container {
 			if (this.gripsShown) {
 				const size = GRIP_PX / (this.zoom || 1);
 				g.lineStyle({ width: 1.5 / (this.zoom || 1), color: look.colour.color, alpha: 1 });
-				for (const grip of groupCorners(group.rect ?? group)) {
+				for (const grip of groupCorners(group.rect)) {
 					g.beginFill(style.panel?.color ?? 0xffffff, 1, SMOOTH)
 						.drawRect(grip.x - size / 2, grip.y - size / 2, size, size).endFill();
 				}
@@ -1448,7 +1452,7 @@ export class BoardGraphics extends PIXI.Container {
 		const group = plan.groups.find(one => one.id === picked.group);
 		if (!group) return null;
 		const reach = GRIP_REACH_PX / (this.zoom || 1);
-		for (const grip of groupCorners(group.rect ?? group)) {
+		for (const grip of groupCorners(group.rect)) {
 			if (Math.abs(at.x - grip.x) <= reach && Math.abs(at.y - grip.y) <= reach) return grip.corner;
 		}
 		return null;

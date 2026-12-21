@@ -1082,30 +1082,28 @@ describe("editing a board from its Scene", () => {
 			const info = vi.fn();
 			globalThis.ui = { notifications: { info } };
 			const pick = vi.fn(async () => "b");
-			vi.doMock("../../module/dialogs/RelationshipLinkDialog.js", () => ({ pickPersonToLink: pick }));
 			const relmapDoc = await import("../../module/relmap/relmap-doc.js");
 			const read = vi.spyOn(relmapDoc, "readGraph");
 			try {
 				read.mockReturnValue({ nodes: { a: { name: "Ann" }, b: { name: "Bo" } }, edges: {}, groups: {} });
-				await layer._linkFrom("a");
+				await layer._linkFrom("a", { pick });
 				expect(pick).toHaveBeenCalledWith({ from: "Ann", options: [expect.objectContaining({ id: "b", name: "Bo" })] });
 				expect(layer._link).toHaveBeenCalledWith("a", "b");
 
 				layer._link.mockClear();
 				pick.mockImplementationOnce(async () => { layer.board = { doc: { id: "Q" }, entry: {} }; return "b"; });
-				await layer._linkFrom("a");
+				await layer._linkFrom("a", { pick });
 				expect(layer._link).not.toHaveBeenCalled();
 				expect(info).toHaveBeenCalledTimes(1);
 
 				layer.board = { doc, entry: {} };
 				pick.mockClear();
 				read.mockReturnValue({ nodes: { a: { name: "Ann" } }, edges: {}, groups: {} });
-				await layer._linkFrom("a");
+				await layer._linkFrom("a", { pick });
 				expect(pick).not.toHaveBeenCalled();
 				expect(info).toHaveBeenCalledTimes(2);
 			} finally {
 				delete globalThis.ui;
-				vi.doUnmock("../../module/dialogs/RelationshipLinkDialog.js");
 				vi.restoreAllMocks();
 			}
 		});
@@ -1594,30 +1592,42 @@ describe("an oval group's corners on a Scene", () => {
 // board's Scene the paper and the people run on into the padding, so the inner square marked nothing.
 describe("a board's Scene outlined at the canvas's edge alone", () => {
 	const RECT = { x: 0, y: 0, width: 2000, height: 1600 };
-	const canvasWith = (outline, padding = 0.5) => ({
-		scene: { padding },
-		dimensions: { rect: RECT, sceneRect: { x: 500, y: 400, width: 1000, height: 800 }, uiScale: 1.5 },
-		interface: { children: [outline] },
-	});
+	const canvasWith = (outline, padding = 0.5) => {
+		const group = new FakeContainer();
+		group.addChild(outline);
+		group.addChild(new FakeGraphics());
+		return {
+			scene: { padding },
+			dimensions: { rect: RECT, sceneRect: { x: 500, y: 400, width: 1000, height: 800 }, uiScale: 1.5 },
+			interface: group,
+		};
+	};
 	/** Core's two lines: the canvas's edge, then the faint one round the Scene's rectangle. */
 	const coreOutline = () => new FakeGraphics()
 		.lineStyle({ alpha: 0.75 }).drawShape(RECT)
 		.lineStyle({ alpha: 0.25 }).drawShape({ x: 500, y: 400, width: 1000, height: 800 });
+	const shapesOf = outline => outline.calls.filter(([name]) => name === "drawShape").map(([, shape]) => shape);
 
 	it("draws the canvas's edge and nothing round the Scene's rectangle", () => {
 		const outline = coreOutline();
-		outlineCanvasOnly(canvasWith(outline));
-		const shapes = outline.calls.filter(([name]) => name === "drawShape").map(([, shape]) => shape);
-		expect(shapes).toEqual([RECT]);
-		const style = outline.calls.find(([name]) => name === "lineStyle")[1];
+		const canvas = canvasWith(outline);
+		outlineCanvasOnly(canvas);
+		expect(outline.visible).toBe(false);
+		// The edge, drawn where core's outline stands, and drawn once however often it is asked for.
+		outlineCanvasOnly(canvas);
+		const edge = canvas.interface.children[1];
+		expect(canvas.interface.children).toHaveLength(3);
+		expect(shapesOf(edge)).toEqual([RECT]);
+		const style = edge.calls.find(([name]) => name === "lineStyle")[1];
 		expect(style).toMatchObject({ alpha: 0.75, color: 0, width: 6, alignment: 1 });
 	});
 
 	it("leaves a Scene with no padding as core drew it: its rectangle is the canvas's edge", () => {
 		const outline = coreOutline();
-		const before = [...outline.calls];
-		outlineCanvasOnly(canvasWith(outline, 0));
-		expect(outline.calls).toEqual(before);
+		const canvas = canvasWith(outline, 0);
+		outlineCanvasOnly(canvas);
+		expect(outline.visible).toBe(true);
+		expect(canvas.interface.children).toHaveLength(2);
 	});
 
 	it("leaves the group alone where its first child is not a bare Graphics", () => {
@@ -1625,44 +1635,34 @@ describe("a board's Scene outlined at the canvas's edge alone", () => {
 		expect(() => outlineCanvasOnly(canvasWith(container))).not.toThrow();
 		const parent = new FakeGraphics();
 		parent.children = [new FakeGraphics()];
-		const before = [...parent.calls];
-		outlineCanvasOnly(canvasWith(parent));
-		expect(parent.calls).toEqual(before);
+		const canvas = canvasWith(parent);
+		outlineCanvasOnly(canvas);
+		expect(parent.visible).toBe(true);
+		expect(canvas.interface.children).toHaveLength(2);
 	});
 
 	// A Scene that stops showing a board while it is up is an ordinary Scene again, with no redraw.
-	describe("drawn back as core drew it, once the board goes", () => {
-		const SCENE_RECT = { x: 500, y: 400, width: 1000, height: 800 };
-		const releaseWas = globalThis.game?.release;
-		afterAll(() => { globalThis.game.release = releaseWas; });
-		const shapesOf = outline => outline.calls.filter(([name]) => name === "drawShape").map(([, shape]) => shape);
-
-		it("puts the faint line round the Scene's rectangle back (v14: every Scene)", () => {
-			globalThis.game.release = { generation: 14 };
+	describe("put back as core drew it, once the board goes", () => {
+		it("shows core's own outline again, untouched, and takes the module's edge away", () => {
 			const outline = coreOutline();
+			const before = [...outline.calls];
 			const canvas = canvasWith(outline);
 			outlineCanvasOnly(canvas);
+			const edge = canvas.interface.children[1];
 			outlineAsCore(canvas);
-			expect(shapesOf(outline)).toEqual([RECT, SCENE_RECT]);
-			const alphas = outline.calls.filter(([name]) => name === "lineStyle").map(([, style]) => style.alpha);
-			expect(alphas).toEqual([0.75, 0.25]);
-		});
-
-		it("on v13, only round a Scene with no background picture, as core draws it", () => {
-			globalThis.game.release = { generation: 13 };
-			const outline = coreOutline();
-			const canvas = canvasWith(outline);
-			canvas.scene.background = { src: "map.webp" };
-			outlineCanvasOnly(canvas);
-			outlineAsCore(canvas);
-			expect(shapesOf(outline)).toEqual([RECT]);
+			expect(outline.visible).toBe(true);
+			expect(outline.calls).toEqual(before);
+			expect(canvas.interface.children).toHaveLength(2);
+			expect(edge.destroyed).toBe(true);
 		});
 
 		it("leaves an outline it never trimmed alone", () => {
 			const outline = coreOutline();
-			const before = [...outline.calls];
-			outlineAsCore(canvasWith(outline));
-			expect(outline.calls).toEqual(before);
+			outline.visible = false;
+			const canvas = canvasWith(outline);
+			outlineAsCore(canvas);
+			expect(outline.visible).toBe(false);
+			expect(canvas.interface.children).toHaveLength(2);
 		});
 	});
 });
