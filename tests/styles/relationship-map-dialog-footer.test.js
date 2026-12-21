@@ -25,23 +25,23 @@ function declared(selector, property) {
 
 // THE CHOOSER'S FOOTER WORDS (New person, the confirm, Cancel) are trimmed to their capitals: centring
 // their line box left them 1.6-1.9px high in Signika (ink, live Foundry 14, 1x to 1.5x), and with the
-// trim 0.2-1.0px. The padding has to come with the trim, or every footer button shrinks. The
-// yes-or-no questions' words (`confirmDialog`: Grow Scene to fit, the deletes) are trimmed with them:
-// 1.3px high untrimmed, 0.5px trimmed (audit, live Foundry 14, 1x to 1.5x).
-describe("the people chooser's and the yes-or-no questions' footer words", () => {
+// trim 0.2-1.0px. The padding has to come with the trim, or every footer button shrinks. EVERY DialogV2
+// footer's words are trimmed with them, by the skin they share and not dialog by dialog: the yes-or-no
+// questions' (`confirmDialog`) stood 1.3px high untrimmed, 0.5px trimmed (audit, live Foundry 14, 1x to
+// 1.5x), and a dialog named one at a time left the text prompt and the content picker out.
+describe("the people chooser's and every dialog's footer words", () => {
 	it("are trimmed to their capitals, with the height padded back, behind @supports", () => {
-		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-confirm-dialog \.form-footer button > span,\s*\.relmap-rail-nav button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
+		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-dialog \.form-footer button > span,\s*\.relmap-rail-nav button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
+	});
+
+	it("are trimmed by the shared skin, never one dialog at a time", () => {
+		expect(CSS).not.toMatch(/\.relmap-[a-z-]+-dialog \.form-footer button > span/);
 	});
 });
 
-// THE PICTURE CROP WINDOW'S PRESSES: its footer words, trimmed as the questions' are, and Whole picture
-// on the window itself, which is trimmed on the button and so must be a block, never a flex box (core's
-// buttons are flex, and a trim on a box that lays out children trims nothing).
-describe("the picture crop window's presses", () => {
-	it("trims the footer words to their capitals, with the height padded back, behind @supports", () => {
-		expect(CSS).toMatch(/@supports \(text-box: trim-both cap alphabetic\) \{\s*\.relmap-picture-crop-dialog \.form-footer button > span \{\s*text-box: trim-both cap alphabetic;\s*padding-block: calc\(\(1lh - 1cap\) \/ 2\);/);
-	});
-
+// WHOLE PICTURE, on the crop window itself, which is trimmed on the button and so must be a block, never
+// a flex box (core's buttons are flex, and a trim on a box that lays out children trims nothing).
+describe("the picture crop window's Whole picture", () => {
 	it("trims Whole picture on an inline-block button, with its padding put back", () => {
 		expect(declared(".relmap-crop-whole", "display")).toBe("inline-block");
 		expect(declared(".relmap-crop-whole", "text-box")).toBe("trim-both cap alphabetic");
