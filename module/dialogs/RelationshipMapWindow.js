@@ -147,6 +147,9 @@ const RELMAP_ZOOM_STEP = 1.08;
  */
 const CAPTION_READ_PX = 13;
 
+/** How many whole-caption widths Arrange keeps before starting again. See `_captionWidth`. */
+const CAPTION_WIDTHS_MAX = 2000;
+
 /** How wide a held group's resize corners are ON SCREEN, at any zoom. See `_paintGrips`. */
 const GROUP_GRIP_PX = 16;
 
@@ -163,6 +166,10 @@ const NO_CHIPS = Object.freeze({ rows: [], hidden: [] });
  * document learns about it once the reader stops.
  */
 const NUDGE_COMMIT_MS = 250;
+
+/** The strip at the top of the board the Arrange bar floats over, in window pixels, where it has not
+ * been laid out yet to measure. See `_forcesView`. */
+const FORCES_BAR_CLEAR_PX = 52;
 
 /**
  * How many colours of the table's own the palette keeps a slot for.
@@ -971,6 +978,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// Each line's markup, indexed by edge id. Walked once by `_fitGapsToPaint` and kept for
 			// `_sayLine`, which reaches for one line on every keystroke.
 			parts: null,
+			// Each portrait's element, by id. Walked once by `_fitGapsToPaint` and kept for Arrange's frames.
+			faces: null,
 			// How to measure a caption in the face that actually painted, once there is one on
 			// screen to read it off. Filled by `_fitGapsToPaint`; read by `_sayLine`.
 			measure: null,
@@ -1189,10 +1198,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			// board (utils/relmap-board-bar.js says why), so nothing moves it unless it is told to --
 			// and a bar left behind while the board slid out from under it is a bar pointing at
 			// somebody else's line.
-			onChange: surface => {
-				this._paintCaptionZoom(surface);
-				for (const bar of this._bars) bar.place();
-			},
+			onChange: surface => this._viewMoved(surface),
 		}).attach();
 		this._paintCaptionZoom(this._surface);
 
@@ -1831,7 +1837,12 @@ export class RelationshipMapWindow extends RelmapDialog {
 	_fitGapsToPaint() {
 		const drawn = this._drawn;
 		const board = this._boardEl();
-		if (!drawn?.shapes?.size || !board) return;
+		if (!drawn || !board) return;
+		// The portraits, by id, for Arrange's frames (`_paintForces`). Kept on `_drawn` as `parts` is, and
+		// filled here because this is the first moment the markup `_drawn` describes is in the board: a
+		// frame landing while a repaint awaits its template would otherwise index the markup going out.
+		drawn.faces = indexFaces(board);
+		if (!drawn.shapes?.size) return;
 		const parts = indexEdgeParts(board);
 		// KEPT BEFORE THE EARLY RETURN BELOW, because a board with no caption on it to measure is
 		// still a board `_sayLine` will be asked to write one onto. Dies with `_drawn` on the next
@@ -1849,6 +1860,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// one off a real caption. Thrown away with the rest of `_drawn` on the next paint, so it
 		// cannot outlive the face it was built from.
 		drawn.measure = measure;
+		// The face that measure is set in, which keys the widths Arrange keeps (`_captionWidth`).
+		drawn.captionFont = font;
 		this._paintCaptionZoom(this._surface);
 		const painted = new Map();
 		for (const [id, shape] of drawn.shapes) {
@@ -3435,10 +3448,11 @@ export class RelationshipMapWindow extends RelmapDialog {
 	_drawMoves(moves, { onEdge = null, onGroup = null } = {}) {
 		const ids = Object.keys(moves ?? {});
 		if (!ids.length) return;
-		// KEYED BY WHO IS MOVING, so a group and a single portrait never share a preview whose
-		// `only` covers the wrong lines.
-		const key = [...ids].sort().join(" ");
-		const preview = this._preview?.key === key ? this._preview : this._beginPreview(ids);
+		// KEPT FOR AS LONG AS THE SAME PEOPLE ARE MOVING, so a group and a single portrait never share a
+		// preview whose `only` covers the wrong lines. Asked of the Set and not a sorted key: with Arrange on
+		// this is everybody on the board, every frame.
+		const same = this._preview?.only.size === ids.length && ids.every(id => this._preview.only.has(id));
+		const preview = same ? this._preview : this._beginPreview(ids);
 		if (!preview) return;
 		// The cached graph is a private copy — `readGraph` normalizes into a fresh object on every
 		// call — so moving the node in it costs nothing and is thrown away with the preview.
@@ -3510,9 +3524,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const plan = this._plan(whole);
 		const graph = plan.graph;
 		this._preview = {
-			// Who this preview moves, and the lines `edgeShapes` is to redraw for them: the ones
+			// Who this preview moves, and so the lines `edgeShapes` is to redraw for them: the ones
 			// touching any of them.
-			key: [...moving].sort().join(" "),
 			only: new Set(moving),
 			graph,
 			fans: fanIndexes(graph),
@@ -4335,6 +4348,10 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// The simulation and its frames are the session's (relmap/relmap-forces.js); this window paints.
 		this._forces = new ForcesSession(graph, boardMetricsOf(graph), {
 			pull: getPull(),
+			// So two people are never drawn closer than the words on their line need.
+			captionPx: edge => this._captionWidth(edge),
+			// Laid out in what the window shows: the people and lines Arrange moves stay on screen.
+			view: this._forcesView(),
 			// Asked once as the forces start, not every frame.
 			still: prefersReducedMotion(),
 			host: () => hostWindow(this._root),
@@ -4360,6 +4377,78 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 */
 	_forcesSource(doc) {
 		return withSpots(readGraph(doc), [...(this._landingNudge ?? [])]);
+	}
+
+	/**
+	 * What the window shows of the board, `{left, top, right, bottom}` in the board's own pixels at 1:1,
+	 * for Arrange to lay the web out in (relmap-forces.js `setView`); null with no surface measured yet.
+	 * The surface's offset is the board's corner in the window, so a window pixel is a board pixel
+	 * `(at - offset) / scale`.
+	 *
+	 * ⚠ LESS THE STRIP UNDER THE ARRANGE BAR, which floats over the top of the board: a face settled
+	 * there would sit behind the Pull dial and Keep. Read off the bar where it is laid out; where it is
+	 * not yet (asked as Arrange starts, before the bar is shown), the strip it will take.
+	 */
+	_forcesView() {
+		const surface = this._surface;
+		const scale = Number(surface?.scale);
+		const { width, height } = surface?.viewSize ?? {};
+		if (!(scale > 0) || !(width > 0) || !(height > 0)) return null;
+		const { x, y } = surface.offset;
+		const bar = this._root?.querySelector?.(".relmap-forcebar");
+		const below = Number(bar?.offsetTop) + Number(bar?.offsetHeight);
+		const top = Math.min(height / 2, below > 0 ? below : FORCES_BAR_CLEAR_PX);
+		return {
+			left: (0 - x) / scale,
+			top: (top - y) / scale,
+			right: (width - x) / scale,
+			bottom: (height - y) / scale,
+		};
+	}
+
+	/**
+	 * The board panned, zoomed or resized under the window (the surface's `onChange`): the held caption
+	 * sized to the scale, and the bars carried with the board.
+	 *
+	 * ⚠ AND ARRANGE IS NOT TOLD. Its web is laid out in the view the window showed when it was pressed
+	 * (`_startForces`), and that view stays its own until it stops. Told every pan once the board came to
+	 * rest, the whole web set off for the new view: a reader dragging the board to look at the far side of
+	 * it watched everybody rearrange instead (user, 2026-12-20).
+	 */
+	_viewMoved(surface) {
+		this._paintCaptionZoom(surface);
+		for (const bar of this._bars) bar.place();
+	}
+
+	/**
+	 * How wide one line's WHOLE caption paints, in board pixels, for Arrange to keep its two people far
+	 * enough apart to show it. Measured with the board's own caption measurer, at the size that line is
+	 * set in (as `edgeShapes` works out `capPx`: zero is the sheet's plain size); null where nothing has
+	 * been measured yet, and the forces estimate it instead.
+	 *
+	 * KEPT, BY FACE, SIZE AND WORDS. The forces ask this of every captioned line each time the board is
+	 * repainted under them, and a caption's width only changes when its words, its size or the face do:
+	 * so each is measured once, and asked again only once one of those has changed. Not while the face
+	 * is still on its way (`_awaitingFonts`): a width measured in the stand-in face would outlive it.
+	 */
+	_captionWidth(edge) {
+		const drawn = this._drawn;
+		const said = edge?.label;
+		if (!drawn?.measure || typeof said !== "string" || !said) return null;
+		const word = Number(drawn.scales?.word) > 0 ? drawn.scales.word : 1;
+		const px = Number(edge.size) > 0 ? edge.size * word : 0;
+		const key = `${drawn.captionFont ?? ""}|${px}|${said}`;
+		const widths = (this._captionWidths ??= new Map());
+		const known = widths.get(key);
+		if (known !== undefined) return known;
+		const wide = Number(drawn.measure(said, px));
+		if (!(wide > 0)) return null;
+		if (!this._awaitingFonts) {
+			// Bounded, for a board left open all evening while its captions are rewritten.
+			if (widths.size >= CAPTION_WIDTHS_MAX) widths.clear();
+			widths.set(key, wide);
+		}
+		return wide;
 	}
 
 	/**
@@ -4461,9 +4550,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// properties over the spot they were picked up from, or the arrow keys have put them somewhere
 		// already. Written here as well, they would travel twice as far as the hand.
 		const held = new Set(forces.sim.held());
-		// Every portrait found in ONE walk of the board a frame, rather than one walk per person.
-		const els = new Map();
-		for (const el of root.querySelectorAll("[data-relmap-node]")) els.set(el.getAttribute("data-relmap-node"), el);
+		// Every portrait found in ONE walk of the board per paint (`_drawn.faces`, filled once the markup is
+		// in), rather than one walk per frame; walked here only before that.
+		const els = this._drawn?.faces ?? indexFaces(root);
 		for (const [id, at] of Object.entries(spots)) {
 			if (!held.has(id)) this._paintNodeAt(id, at, els.get(id) ?? null);
 		}
@@ -4484,9 +4573,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 			} : null,
 		});
 		// THE LIT WEB'S CAPTIONS ARE COPIES, laid over the board at full ink (`_paintLitCaptions`), and
-		// the web moves under a pointer resting on somebody: copied again from the captions just moved,
-		// or they hang where the web was. One person's lines, so a handful of copies a frame.
-		if (this._lit) this._paintLitCaptions(root);
+		// the web moves under a pointer resting on somebody: moved after the captions just moved, or they
+		// hang where the web was. Moved, not made again: see there.
+		if (this._lit) this._paintLitCaptions(root, { moved: true });
 		const bar = this._personBar;
 		if (bar?.isOpen && bar.id in spots) bar.follow();
 	}
@@ -4523,10 +4612,15 @@ export class RelationshipMapWindow extends RelmapDialog {
 
 	/** The Pull dial in the Arrange bar, moved one step, or put back to 100% by its readout. */
 	_stepPull(button) {
-		const { was, next } = stepPull(Number(button?.dataset?.relmapStep) || 0);
+		const { was, next } = stepPull(button);
 		this._paintPull(next);
 		if (next === was) return;
-		this._announce(format("RELMAP.forces.pullNow", { pct: next }));
+		this._announce(pullNowWords(next));
+		// AND INTO WHAT THE WINDOW SHOWS NOW. A pan leaves the web alone (`_viewMoved`), so a Pull pressed
+		// is the reader's way to lay it out again where they have since panned to (user, 2026-12-20).
+		// Nothing measured yet keeps the view it has: null would tell the forces to keep to no view.
+		const view = this._forces ? this._forcesView() : null;
+		if (view) this._forces.setView(view);
 		this._forces?.setPull(next);
 	}
 
@@ -5451,27 +5545,53 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * copies is still in the layer above, still focusable, still what a click means, and a second
 	 * copy of the same button would be announced twice and aimable twice.
 	 */
-	_paintLitCaptions(root) {
+	_paintLitCaptions(root, { moved = false } = {}) {
 		const lift = root.querySelector?.(".relmap-labels-lit");
 		if (!lift) return;
+		// ⚠ A FRAME OF ARRANGE MOVES THE COPIES, IT DOES NOT MAKE THEM AGAIN. The web moves under a pointer
+		// resting on somebody sixty times a second, and emptying the layer, walking every caption on the
+		// board and deep-cloning and stripping the lit ones on each of those frames is the work this layer
+		// exists to save. The copies are kept by edge id for as long as the same person is lit on the same
+		// paint (`_drawn`, which every repaint replaces along with the captions themselves); a frame copies
+		// across only what `redrawEdge` moves on the original. Anything else made the copies afresh.
+		const kept = this._litCopies;
+		if (moved && kept && kept.lit === this._lit && kept.drawn === this._drawn && kept.lift === lift) {
+			for (const { label, words, copy, copyWords } of kept.copies.values()) {
+				if (copy.style && label.style) copy.style.display = label.style.display;
+				for (const name of ["x", "y", "transform"]) {
+					const value = words?.getAttribute?.(name);
+					if (value != null) copyWords?.setAttribute?.(name, value);
+				}
+			}
+			return;
+		}
+		this._litCopies = null;
 		// Cleared first and unconditionally: the previous person's web is never part of this one.
 		lift.replaceChildren?.();
 		if (!this._lit) return;
 		const doc = root.ownerDocument;
 		if (!doc?.createElement) return;
+		const copies = new Map();
 		for (const caption of root.querySelectorAll?.(".relmap-labels .relmap-label") ?? []) {
 			if (!caption.classList?.contains?.("is-lit")) continue;
 			const copy = caption.cloneNode?.(true);
 			if (!copy) continue;
-			// Everything that makes the original findable, aimable or announceable.
+			const id = caption.getAttribute?.("data-relmap-edge") ?? "";
+			let copyWords = null;
+			// Everything that makes the original findable, aimable or announceable. The words are noted on
+			// the way past, before the attribute that tells them apart goes.
 			for (const el of [copy, ...(copy.querySelectorAll?.("*") ?? [])]) {
+				if (el.hasAttribute?.("data-relmap-words")) copyWords = el;
 				for (const gone of ["id", "tabindex", "role", "aria-label", "data-tooltip", "data-tooltip-text",
 					"data-relmap-edge", "data-relmap-who", "data-relmap-words"]) {
 					el.removeAttribute?.(gone);
 				}
 			}
 			lift.appendChild?.(copy);
+			const words = caption.querySelector?.("[data-relmap-words]") ?? null;
+			copies.set(id, { label: caption, words, copy, copyWords });
 		}
+		this._litCopies = { lit: this._lit, drawn: this._drawn, lift, copies };
 	}
 
 	// ── Resting on a face ───────────────────────────────────────────────────
@@ -5703,6 +5823,14 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._unwatchHistory();
 		return super.close(options);
 	}
+}
+
+/** Every portrait on the board by its id, in one walk: read off each element, never a selector built
+ * out of a stored id (see `indexEdgeParts`). */
+function indexFaces(root) {
+	const els = new Map();
+	for (const el of root.querySelectorAll?.("[data-relmap-node]") ?? []) els.set(el.getAttribute("data-relmap-node"), el);
+	return els;
 }
 
 /**

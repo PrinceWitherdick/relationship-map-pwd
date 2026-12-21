@@ -414,6 +414,22 @@ export function createRelmapCanvasLayer() {
 		}
 
 		/**
+		 * How wide one line's WHOLE caption paints, in board pixels, for Arrange to keep its two people far
+		 * enough apart to show it: the window's `_captionWidth`, measured as `boardPlan` measures captions.
+		 * Null where there is nothing to measure with yet, and the forces estimate it instead.
+		 */
+		_captionWidth(edge) {
+			const { graphics } = this;
+			const style = this.boardStyle;
+			const said = edge?.label;
+			if (!graphics || graphics.destroyed || !style?.caption || typeof said !== "string" || !said) return null;
+			const word = Number(style.scales?.word) > 0 ? style.scales.word : 1;
+			const px = Number(edge.size) > 0 ? edge.size * word : style.caption.fontSize;
+			const wide = Number(graphics.measure(style.caption, said, px));
+			return wide > 0 ? wide : null;
+		}
+
+		/**
 		 * THE PERSON BAR'S CHANGE ON THE BOARD AT ONCE (scene-bars.js, its `PersonDraft`): the board planned
 		 * again from its last paint with the change laid on it, that one person built again, and every line
 		 * and outline drawn again round them where a bigger or smaller label now puts them
@@ -1384,6 +1400,8 @@ export function createRelmapCanvasLayer() {
 			const stored = this._stored();
 			this._forces = new ForcesSession(stored, boardMetricsOf(stored), {
 				pull: getPull(),
+				// So two people are never drawn closer than the words on their line need.
+				captionPx: edge => this._captionWidth(edge),
 				still: prefersReducedMotion(),
 				host: () => globalThis,
 				paint: () => this._paintForces(),
@@ -1432,7 +1450,7 @@ export function createRelmapCanvasLayer() {
 			if (action === "forcesback") { this.setForces(false); return; }
 			if (action === "forceskeep") { this._keepForces(); return; }
 			if (action !== "pull") return;
-			const { was, next } = stepPull(Number(button?.dataset?.relmapStep) || 0);
+			const { was, next } = stepPull(button);
 			this.bars?.paintPull(next);
 			if (next !== was) this._forces?.setPull(next);
 		}

@@ -81,6 +81,7 @@ const { listVisibleMapPages, readGraph } = await import("../../module/relmap/rel
 const { labelItalicFor } = await import("../../module/relmap/relmap-pen.js");
 const { rememberLinePen } = await import("../../module/relmap/relmap-edits.js");
 const { forgetAllHistory } = await import("../../module/relmap/relmap-history.js");
+const { getPull } = await import("../../module/relmap/relmap-forces.js");
 const { PICKED_ASIDE } = await import("../../module/dialogs/PersonPickerDialog.js");
 const { dropNodePatch, edgePatch, nodePatch } = await import("../../module/relmap/relmap-store.js");
 const { RELMAP_SEAT_MIN } = await import("../../module/relmap/relmap-store.js");
@@ -1864,16 +1865,23 @@ describe("lighting one person's web", () => {
 				remove(c) { this._set.delete(c); },
 				contains(c) { return this._set.has(c); },
 			},
+			style: {},
+			getAttribute(name) { return self.attrs[name] ?? null; },
+			hasAttribute(name) { return name in self.attrs; },
+			setAttribute(name, value) { self.attrs[name] = String(value); },
 			removeAttribute(name) { delete self.attrs[name]; },
 			appendChild(child) { self.kids.push(child); child.parent = self; return child; },
 			replaceChildren(...next) { self.kids = next; },
 			remove() { self.parent?.replaceChildren(...self.parent.kids.filter(k => k !== self)); },
-			// Deep enough for the copy: every descendant, or the ones wearing one class.
+			// Deep enough for the copy: every descendant, the ones wearing one class, or one attribute.
 			querySelectorAll(sel) {
 				const walk = el => el.kids.flatMap(k => [k, ...walk(k)]);
 				const every = walk(self);
-				return sel === "*" ? every : every.filter(k => k.classList.contains(sel.slice(1)));
+				if (sel === "*") return every;
+				if (sel.startsWith("[")) return every.filter(k => sel.slice(1, -1) in k.attrs);
+				return every.filter(k => k.classList.contains(sel.slice(1)));
 			},
+			querySelector(sel) { return self.querySelectorAll(sel)[0] ?? null; },
 			cloneNode() {
 				const copy = node(tag, {
 					classes: [...self.classList._set],
@@ -1964,6 +1972,38 @@ describe("lighting one person's web", () => {
 		expect(words.attrs.x).toBe("10");
 		expect(words.attrs.y).toBe("20");
 		expect(words.attrs.transform).toBe("rotate(15 10 20)");
+	});
+
+	// ⚠ ARRANGE MOVES THE WEB SIXTY TIMES A SECOND under a pointer resting on somebody. Emptying the layer
+	// and cloning every lit caption again on each frame is the work the copy layer exists to save: a frame
+	// moves the copies it already has, and only a new person lit, or a repaint, makes them again.
+	it("moves the copies it has on a frame of Arrange, and makes them again only for a new person or paint", () => {
+		const { app, root, lift, captions } = boardWithCaptions();
+		app._lit = "elena";
+		app._paintLitCaptions(root);
+		const made = [...lift.kids];
+		const [words] = captions[0].querySelectorAll(".relmap-label-text");
+		words.setAttribute("x", "90");
+		words.setAttribute("transform", "rotate(30 90 20)");
+		captions[1].style.display = "none";
+		app._paintLitCaptions(root, { moved: true });
+		expect(lift.kids).toEqual(made);
+		const [copied] = made[0].querySelectorAll(".relmap-label-text");
+		expect(copied.attrs.x).toBe("90");
+		expect(copied.attrs.transform).toBe("rotate(30 90 20)");
+		expect(made[1].style.display).toBe("none");
+		// Still no target, frame after frame.
+		expect(copied.attrs["data-relmap-words"]).toBeUndefined();
+		// A repaint is a new `_drawn`: the copies are made afresh, off the new captions.
+		app._drawn = { ...app._drawn };
+		app._paintLitCaptions(root, { moved: true });
+		expect(lift.kids).toHaveLength(2);
+		expect(lift.kids[0]).not.toBe(made[0]);
+		// And somebody else lit, the same.
+		const remade = [...lift.kids];
+		app._lit = "stefan";
+		app._paintLitCaptions(root, { moved: true });
+		expect(lift.kids[0]).not.toBe(remade[0]);
 	});
 
 	it("empties the layer the moment nobody is being rested on", () => {
@@ -6642,5 +6682,129 @@ describe("the person bar's one frame, across a pop out", () => {
 		expect(main.waiting).toBe(1);
 		main.step();
 		expect(app.sync).toHaveBeenCalledTimes(1);
+	});
+});
+
+// Arrange keeps two linked people far enough apart for their line's words, and asks the window how wide
+// each caption paints every time the board is repainted under it: measured once, and again only once
+// the words, the line's size or the face have changed.
+describe("RelationshipMapWindow: a caption's width for Arrange", () => {
+	function measuring() {
+		const { app } = windowFor();
+		const asked = [];
+		app._drawn = {
+			captionFont: "normal 400 16px Signika",
+			scales: { word: 1.5 },
+			measure: (text, px) => { asked.push([text, px]); return text.length * 8 + (px || 16); },
+		};
+		return { app, asked };
+	}
+
+	it("measures the whole caption, at the line's own size times the Words dial", () => {
+		const { app } = measuring();
+		expect(app._captionWidth({ label: "Rivals" })).toBe(6 * 8 + 16);
+		expect(app._captionWidth({ label: "Rivals", size: 20 })).toBe(6 * 8 + 30);
+	});
+
+	it("measures each caption once, and again only for new words, size or face", () => {
+		const { app, asked } = measuring();
+		for (let i = 0; i < 5; i++) app._captionWidth({ label: "Rivals" });
+		expect(asked).toHaveLength(1);
+		app._captionWidth({ label: "Old rivals" });
+		app._captionWidth({ label: "Rivals", size: 20 });
+		expect(asked).toHaveLength(3);
+		app._drawn = { ...app._drawn, captionFont: "normal 400 18px Signika" };
+		app._captionWidth({ label: "Rivals" });
+		expect(asked).toHaveLength(4);
+	});
+
+	it("keeps nothing measured while the face is still on its way", () => {
+		const { app, asked } = measuring();
+		app._awaitingFonts = true;
+		app._captionWidth({ label: "Rivals" });
+		app._captionWidth({ label: "Rivals" });
+		expect(asked).toHaveLength(2);
+	});
+
+	it("answers nothing for a line with no words, or a board not measured yet", () => {
+		const { app, asked } = measuring();
+		expect(app._captionWidth({ label: "" })).toBeNull();
+		expect(app._captionWidth({})).toBeNull();
+		expect(asked).toHaveLength(0);
+		app._drawn = null;
+		expect(app._captionWidth({ label: "Rivals" })).toBeNull();
+	});
+});
+
+// Arrange lays the web out in what the window shows: the window's half of that is saying, in board pixels,
+// what part of the board is in view, less the strip the Arrange bar floats over.
+describe("RelationshipMapWindow: what the window shows, for Arrange", () => {
+	function viewing({ bar = null } = {}) {
+		const { app } = windowFor();
+		app._surface = { scale: 0.5, offset: { x: -100, y: -50 }, viewSize: { width: 800, height: 600 } };
+		app._root = { querySelector: sel => (sel === ".relmap-forcebar" ? bar : null) };
+		return app;
+	}
+
+	it("turns the window's edges into board pixels, below the strip the Arrange bar will take", () => {
+		expect(viewing()._forcesView()).toEqual({ left: 200, top: (52 + 50) / 0.5, right: 1800, bottom: 1300 });
+	});
+
+	it("measures the Arrange bar once it is laid out", () => {
+		const app = viewing({ bar: { offsetTop: 8, offsetHeight: 40 } });
+		expect(app._forcesView().top).toBe((48 + 50) / 0.5);
+	});
+
+	it("says nothing before the surface has been measured", () => {
+		const { app } = windowFor();
+		expect(app._forcesView()).toBeNull();
+		app._surface = { scale: 1, offset: { x: 0, y: 0 }, viewSize: { width: 0, height: 0 } };
+		expect(app._forcesView()).toBeNull();
+	});
+
+	// 2026-12-20: every pan was told to Arrange once the board stopped, and the whole web set off for the
+	// new view under a reader who had only dragged the board to look at the other side of it.
+	it("leaves a running Arrange alone when the board is panned or zoomed, and carries the bars", () => {
+		const app = viewing();
+		const told = [];
+		const placed = [];
+		app._forces = { setView: view => told.push(view), feed: () => told.push("feed"), run: () => told.push("run") };
+		app._tieBar = { place: () => placed.push("bar") };
+		app._paintCaptionZoom = () => {};
+		app._viewMoved(app._surface);
+		app._surface = { ...app._surface, scale: 1, offset: { x: -900, y: -400 } };
+		app._viewMoved(app._surface);
+		expect(told).toEqual([]);
+		expect(placed).toEqual(["bar", "bar"]);
+	});
+
+	// The reader's way to lay the web out again where they have panned to, since a pan no longer does.
+	it("lays the web out in what the window shows now when the Pull is stepped", () => {
+		const app = viewing();
+		const told = [];
+		app._forces = { setView: view => told.push(["view", view]), setPull: pull => told.push(["pull", pull]) };
+		app._announce = () => {};
+		app._surface = { ...app._surface, scale: 1, offset: { x: -900, y: -400 } };
+		const stored = {};
+		globalThis.game.settings = {
+			get: (ns, key) => stored[key],
+			set: (ns, key, value) => { stored[key] = value; return Promise.resolve(value); },
+		};
+		const was = getPull();
+		app._stepPull(el({ dataset: { relmapStep: "1" } }));
+		expect(getPull()).toBeGreaterThan(was);
+		expect(told).toEqual([["view", app._forcesView()], ["pull", getPull()]]);
+		app._stepPull(el({ dataset: { relmapStep: "0" } }));
+	});
+
+	it("keeps the view it has when the window has not been measured, and does nothing with Arrange off", () => {
+		const { app } = windowFor();
+		const told = [];
+		app._forces = { setView: view => told.push(["view", view]), setPull: pull => told.push(["pull", pull]) };
+		app._announce = () => {};
+		app._stepPull(el({ dataset: { relmapStep: "1" } }));
+		expect(told.map(([what]) => what)).toEqual(["pull"]);
+		app._forces = null;
+		expect(() => app._stepPull(el({ dataset: { relmapStep: "0" } }))).not.toThrow();
 	});
 });
