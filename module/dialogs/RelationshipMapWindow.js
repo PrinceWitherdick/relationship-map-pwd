@@ -61,7 +61,7 @@ import {
 import { RelmapGroupBar } from "../utils/relmap-group-bar.js";
 import { chipPaint, chipPillHtml } from "../utils/relmap-chip-pill.js";
 import { measuringContext } from "../utils/measuring-canvas.js";
-import { cutForCaption, edgeShapes, fitCaption } from "../utils/relmap-edges.js";
+import { captionPx, cutForCaption, edgeShapes, fitCaption } from "../utils/relmap-edges.js";
 import {
 	canDeleteRelationshipMap, canEditRelationshipMap, canHideMapPages, createMapPage,
 	deleteMapPage, deleteRelationshipMap,
@@ -4004,7 +4004,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const graph = this._drawn?.graph ?? readGraph(this.boardDoc);
 		const from = this._nodeAt(fromId, graph);
 		if (!from) return "";
-		const r = this._drawn?.board?.r ?? this._boardSize(graph).r;
+		const r = this._drawn?.board?.r ?? boardMetricsOf(graph).r;
 		const to = toId ? this._nodeAt(toId, graph) : null;
 		return bandPath({
 			from: { left: from.x, top: from.y },
@@ -4423,8 +4423,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const drawn = this._drawn;
 		const said = edge?.label;
 		if (!drawn?.measure || typeof said !== "string" || !said) return null;
-		const word = Number(drawn.scales?.word) > 0 ? drawn.scales.word : 1;
-		const px = Number(edge.size) > 0 ? edge.size * word : 0;
+		const px = captionPx(edge, drawn.scales?.word);
 		const key = `${drawn.captionFont ?? ""}|${px}|${said}`;
 		const widths = (this._captionWidths ??= new Map());
 		const known = widths.get(key);

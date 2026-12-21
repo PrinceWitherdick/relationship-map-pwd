@@ -20,19 +20,15 @@ import { applyPatch, boardCarries, hasLegacyBoard, listMapPages, listRelationshi
 import { RELMAP_NAME_MAX, nodePatch } from "./relmap-store.js";
 import { deadChipPatch, isDeadActor } from "./relmap-dead.js";
 
-/** Whether an actor update changed what the saved copy holds: the name or the picture. */
-export function changedSavedFace(changed) {
-	return !!changed && typeof changed === "object" && ("name" in changed || "img" in changed);
-}
-
 /**
- * Whether an actor update touched anything a face on a board SHOWS: the name or the picture. Every view
- * that draws faces asks this before it repaints, the window and a Scene showing the board alike, so the
- * two cannot come to answer it differently. Pinned in tests/relmap/relmap-faces.test.js and
+ * Whether an actor update touched a face on a board: the name or the picture, which is both what the
+ * saved copy holds and what every view shows. The saved-copy sweep below asks it, and so does every view
+ * that draws faces before it repaints, the window and a Scene showing the board alike, so none of them can
+ * come to answer it differently. Pinned in tests/relmap/relmap-faces.test.js and
  * tests/scene/board-layer.test.js.
  */
 export function changedFace(changed) {
-	return changedSavedFace(changed);
+	return !!changed && typeof changed === "object" && ("name" in changed || "img" in changed);
 }
 
 /**
@@ -116,7 +112,7 @@ export async function writeBoards(writes, { why = "for an actor change" } = {}) 
  * Returns how many boards this client wrote, for the tests; the hook ignores it.
  */
 export async function keepSavedFacesCurrent(actor, changed, _options, userId) {
-	if (!changedSavedFace(changed) || !actor?.uuid) return 0;
+	if (!changedFace(changed) || !actor?.uuid) return 0;
 	return writeMyBoards(userId, actor.uuid, graph => freshFacePatch(graph, actor.uuid, actor));
 }
 

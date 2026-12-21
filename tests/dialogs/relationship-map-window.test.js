@@ -6969,3 +6969,16 @@ describe("RelationshipMapWindow: a repaint's portraits decoded before it goes in
 		expect(board.innerHTML).toBe("NEW");
 	});
 });
+
+// 2026-12-21: `_boardSize` went, and `_linkBand`'s fallback still called it, so a band asked for before
+// any paint had recorded the board threw.
+describe("RelationshipMapWindow: a link band drawn before any paint", () => {
+	it("measures the board itself rather than throwing", () => {
+		const { app } = windowFor(TWO_PEOPLE);
+		app._drawn = null;
+		app._nodeAt = () => ({ x: 20, y: 20 });
+		const band = app._linkBand("elena", { left: 60, top: 60 });
+		expect(typeof band).toBe("string");
+		expect(band).not.toBe("");
+	});
+});

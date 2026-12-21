@@ -485,7 +485,7 @@ export function notifyNear(near, level, message, options) {
  * for a DialogV2, whose class is core's. Tested in tests/utils/detached-window.test.js and
  * tests/utils/relmap-dialog.test.js.
  */
-export function isEscapeFromElsewhere(app, options) {
+function isEscapeFromElsewhere(app, options) {
 	return !!options?.closeKey && hostDocument(elementOf(app)) !== globalThis.document;
 }
 

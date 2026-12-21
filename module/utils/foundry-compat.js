@@ -26,8 +26,7 @@ export function renderTemplate(path, data) {
  */
 export function deletionEntry(keyPath) {
 	const ForcedDeletion = globalThis.foundry?.data?.operators?.ForcedDeletion;
-	const generation = Number(globalThis.game?.release?.generation) || 0;
-	if (ForcedDeletion && generation >= 14) return [keyPath, new ForcedDeletion()];
+	if (ForcedDeletion && coreGeneration() >= 14) return [keyPath, new ForcedDeletion()];
 	const i = keyPath.lastIndexOf(".");
 	return [`${keyPath.slice(0, i + 1)}-=${keyPath.slice(i + 1)}`, null];
 }
