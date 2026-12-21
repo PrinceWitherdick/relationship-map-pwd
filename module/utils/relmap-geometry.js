@@ -18,6 +18,7 @@
 // is proportional to a distance in pixels, which is the space the reader's eye is actually in.
 
 import { ROUTE_HEAD_PATH, ROUTE_HEAD_POINTS, ROUTE_HEAD_VIEWBOX } from "./arrowhead.js";
+import { localize } from "./i18n.js";
 
 // Re-exported rather than re-authored: the triangle is drawn by the template and measured here, and
 // one copy of it (utils/arrowhead.js) is what keeps the two from drifting.
@@ -1058,6 +1059,8 @@ export function groupsInside(groups = {}) {
  *        how far clear above the groups inside this one the outline stands (`groupNestPx`), and how
  *        much room a box's own name, hanging below the top line, needs above the faces.
  * @param {object} [options.grow]  how far past (or short of) all of that each side stands (`readGroupGrow`).
+ * @param {boolean} [options.path]  false to leave out `d`, the SVG path: for Arrange, which asks for every
+ *        outline many times a frame and never draws one.
  * @returns {{shape: string, left: number, top: number, right: number, bottom: number,
  *   cx: number, cy: number, w: number, h: number, rx: number, ry: number,
  *   rect: {left: number, top: number, right: number, bottom: number}, snug: object,
@@ -1066,7 +1069,7 @@ export function groupsInside(groups = {}) {
  *   or the four points an oval is drawn through. `snug` is the same rectangle before `grow`.
  */
 export function groupOutline(members = [], {
-	board, shape = "box", contain = [], wordScale = 1, grow = null,
+	board, shape = "box", contain = [], wordScale = 1, grow = null, path = true,
 } = {}) {
 	// At the base name size, never the reader's: see `personReach`.
 	const reach = personReach();
@@ -1140,7 +1143,7 @@ export function groupOutline(members = [], {
 			// The top of the ellipse, centred: the one point on it a name can sit level on.
 			name: { left: (cx / width) * 100, top: ((cy - ry) / height) * 100, align: "centre" },
 		};
-		return { ...oval, d: groupPathD(oval) };
+		return path ? { ...oval, d: groupPathD(oval) } : oval;
 	}
 	const w = right - left;
 	const h = bottom - top;
@@ -1153,7 +1156,7 @@ export function groupOutline(members = [], {
 			align: "start",
 		},
 	};
-	return { ...box, d: groupPathD(box) };
+	return path ? { ...box, d: groupPathD(box) } : box;
 }
 
 /** How far in from a box's left corner its name sits, for a box this wide. */
@@ -1219,12 +1222,21 @@ export function groupPathD({ shape, left, top, right, bottom, cx, cy, rx, ry } =
  *   (membership cannot change under one).
  * @param {Set<string>} [opts.only]  the groups wanted; those and the groups inside them are laid out.
  * @param {number} [opts.wordScale]  the corner's word weight, which the names are set at: see `groupNestPx`.
- * @param {string} [opts.unnamed]  what the name chip of a group with no name says.
+ * @param {string} [opts.unnamed]  what the name chip of a group with no name says (`unnamedGroupName`).
+ * @param {boolean} [opts.path]  false to leave each outline's SVG path out (`groupOutline`).
  * @returns {Array<{id: string, group: object, members: string[], outline: object, words: string,
  *   frame: object}>}  outermost first, so a nested outline paints over the one round it. `words` is
  *   what the name chip shows and `frame` the outline with that chip (`groupFrame`).
  */
-export function groupShapes(graph, board, { within, only, wordScale = 1, unnamed = "" } = {}) {
+/**
+ * What the name chip of a group nobody has named says, in every view: the window, the Scene, and
+ * Arrange, which keeps people clear of that chip as it is drawn.
+ */
+export function unnamedGroupName() {
+	return localize("RELMAP.groups.unnamed");
+}
+
+export function groupShapes(graph, board, { within, only, wordScale = 1, unnamed = "", path = true } = {}) {
 	const groups = graph?.groups ?? {};
 	within ??= groupsInside(groups);
 	const needed = only ? new Set([...only].flatMap(id => [id, ...(within.get(id) ?? [])])) : null;
@@ -1241,7 +1253,7 @@ export function groupShapes(graph, board, { within, only, wordScale = 1, unnamed
 		const group = groups[id];
 		const members = Object.keys(group?.members ?? {}).filter(nodeId => graph.nodes?.[nodeId]).sort();
 		const outline = groupOutline(members.map(nodeId => graph.nodes[nodeId]), {
-			board, shape: group.shape, wordScale, grow: group.grow,
+			board, shape: group.shape, wordScale, grow: group.grow, path,
 			contain: within.get(id).map(inner => clear.get(inner)).filter(Boolean),
 		});
 		if (!outline) continue;

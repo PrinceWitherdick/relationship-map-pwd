@@ -39,7 +39,7 @@
 
 import {
 	RELMAP_CAPTION_PX, RELMAP_LABEL_CLEAR_PX, RELMAP_NODE_PX, clampReach, groupShapes, groupsInside, labelSize,
-	personReach, plateReach,
+	personReach, plateReach, unnamedGroupName,
 } from "../utils/relmap-geometry.js";
 import { pairKey, withSpots } from "./relmap-store.js";
 import { steppedWithin } from "./relmap-weights.js";
@@ -448,21 +448,29 @@ export class RelmapForces {
 		// the spot where the forces have them laid over it on every tick.
 		this._groupsDrawn = graph?.groups ?? {};
 		this._within = groupsInside(this._groupsDrawn);
+		// What an unnamed group's chip says, as the paint draws it, so its outline is the one drawn.
+		this._unnamed = unnamedGroupName();
 		this._memberOf = new Map(Object.entries(this._groupsDrawn)
 			.map(([id, group]) => [id, new Set(Object.keys(group?.members ?? {}))]));
 		this._standIns = {};
 		for (const [id, person] of Object.entries(people)) if (this.nodes.has(id)) this._standIns[id] = Object.create(person);
+		/** How far each person's face and plate reach (`plateReach`), by id: where they stand changes nothing of it. */
+		this._plates = new Map();
 		// FAMILIES: groups joined by sharing anybody (a group inside another shares all its people), each
 		// family's groups together. People in one family are in no other's, so two families can always be
 		// drawn apart; within a family they are kept apart only where that cannot stretch it (`_keepOutOfGroups`).
 		const familyOf = new Map(Object.keys(this._groupsDrawn).map(id => [id, id]));
 		const root = id => { while (familyOf.get(id) !== id) id = familyOf.get(id); return id; };
 		const firstGroupOf = new Map();
+		/** Every group each person is in, by person id. */
+		this._groupsOfPerson = new Map();
 		for (const [groupId, inside] of this._memberOf) {
 			for (const personId of inside) {
 				const seen = firstGroupOf.get(personId);
 				if (seen === undefined) firstGroupOf.set(personId, groupId);
 				else familyOf.set(root(groupId), root(seen));
+				if (!this._groupsOfPerson.has(personId)) this._groupsOfPerson.set(personId, []);
+				this._groupsOfPerson.get(personId).push(groupId);
 			}
 		}
 		this._familyOfGroup = new Map([...familyOf.keys()].map(id => [id, root(id)]));
@@ -578,8 +586,7 @@ export class RelmapForces {
 		// SQUARE, on the longer side: a narrow view gave a narrow fence, narrower than an oval drawn round a
 		// row of people, and nobody standing in it could be put out of it sideways at all.
 		const reach = Math.max(half.hw, half.hh) * GROUP_FENCE;
-		const hw = reach; const hh = reach;
-		return { left: middle.x - hw, right: middle.x + hw, top: middle.y - hh, bottom: middle.y + hh };
+		return { left: middle.x - reach, right: middle.x + reach, top: middle.y - reach, bottom: middle.y + reach };
 	}
 
 	/** A new Pull, in percent. The web starts moving again to find its new balance. */
@@ -823,11 +830,14 @@ export class RelmapForces {
 		// How much further each person may still be moved by this call (`GROUP_STEP_PX`).
 		const budget = new Float64Array(list.length).fill(GROUP_STEP_PX);
 		const fence = this._groupFence(list.length);
-		const plates = ids.map(id => plateReach(this._standIns[id] ?? {}, reach));
+		const plates = ids.map(id => {
+			let plate = this._plates.get(id);
+			if (!plate) this._plates.set(id, plate = plateReach(this._standIns[id] ?? {}, reach));
+			return plate;
+		});
 		const free = i => list[i].fx === null && !list[i].pinned;
 		// Two groups NEST when one holds every person of the other (`groupsInside`).
 		const nests = (a, b) => this._within.get(a)?.includes(b) || this._within.get(b)?.includes(a);
-		const groupsOf = new Map(ids.map(id => [id, [...this._memberOf].filter(([, inside]) => inside.has(id)).map(([groupId]) => groupId)]));
 		const familyOfPerson = id => this._familyOfPerson.get(id) ?? null;
 		/**
 		 * WHETHER THIS PERSON IS KEPT OUT OF THIS GROUP, and how: "alone" (stepped out one at a time), "whole"
@@ -844,7 +854,7 @@ export class RelmapForces {
 			const family = familyOfPerson(id);
 			if (family === null) return "alone";
 			if (family !== this._familyOfGroup.get(groupId)) return "whole";
-			return groupsOf.get(id).every(own => nests(own, groupId)) ? "alone" : null;
+			return (this._groupsOfPerson.get(id) ?? []).every(own => nests(own, groupId)) ? "alone" : null;
 		};
 		// Each family's people, as indexes into `list`.
 		const families = new Map();
@@ -878,7 +888,9 @@ export class RelmapForces {
 				standIn.x = (list[i].x / width) * 100;
 				standIn.y = (list[i].y / height) * 100;
 			}
-			return groupShapes({ nodes: this._standIns, groups }, this.sheet, { within: this._within });
+			return groupShapes({ nodes: this._standIns, groups }, this.sheet, {
+				within: this._within, unnamed: this._unnamed, path: false,
+			});
 		};
 		const depthIn = (outline, i) => {
 			const way = outOfOutline(outline, list[i], plates[i]);
@@ -889,6 +901,8 @@ export class RelmapForces {
 			for (const i of members) { x += list[i].x; y += list[i].y; }
 			return { x: x / members.length, y: y / members.length };
 		};
+		// The outlines as they stand once a round has moved nobody: what the last check reads, unbuilt again.
+		let settled = null;
 		for (let round = 0; round < GROUP_ROUNDS; round++) {
 			const shapes = place();
 			if (!shapes.length) return false;
@@ -927,10 +941,14 @@ export class RelmapForces {
 				const id = ids[i];
 				const plate = plates[i];
 				// Every outline they are kept out of, alone or whole: no way out may land them in one of those.
-				const others = shapes.filter(({ id: groupId }) => keptOut(id, groupId) !== null);
-				for (const { id: groupId, outline } of others) {
+				const others = [];
+				for (const shape of shapes) {
+					const how = keptOut(id, shape.id);
+					if (how !== null) others.push({ outline: shape.outline, how });
+				}
+				for (const { outline, how } of others) {
 					if (budget[i] <= 0) break;
-					if (keptOut(id, groupId) !== "alone") continue;
+					if (how !== "alone") continue;
 					const exits = outlineExits(outline, node, plate);
 					if (!exits.length) continue;
 					// The shortest way out that does not land them in another of those; the shortest if none.
@@ -941,12 +959,12 @@ export class RelmapForces {
 				}
 			}
 			// Nobody moved: all clear, or everybody still in has used up their step (asked below).
-			if (!moved) break;
+			if (!moved) { settled = shapes; break; }
 		}
 		// ⚠ STILL IN ONE, AND NOT MERELY MOVED. Answered with "anybody moved", the room grew on nearly every
 		// tick of a board whose groups were still settling, reached its ceiling within a second, and the web
 		// sprawled four times wider than the view for a breach a step from being gone.
-		for (const { id: groupId, outline } of place()) {
+		for (const { id: groupId, outline } of settled ?? place()) {
 			for (let i = 0; i < list.length; i++) {
 				// Somebody held, or put there by another reader, is not one more room would help.
 				if (!free(i) || keptOut(ids[i], groupId) === null) continue;

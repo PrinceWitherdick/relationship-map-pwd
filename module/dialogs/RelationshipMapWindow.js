@@ -34,7 +34,7 @@ import {
 	bandPath, boardBounds, boardMetricsOf,
 	captionRoomPx, captionSize, clampReach,
 	edgeLabelAnchor, groupCorners, groupShapes, groupsInside, pxOf,
-	seatAlong,
+	seatAlong, unnamedGroupName,
 } from "../utils/relmap-geometry.js";
 import {
 	RELMAP_DASH_DEFAULT, RELMAP_FLAG, RELMAP_SIDE_DEFAULT, RELMAP_SEAT_MIN,
@@ -166,10 +166,6 @@ const NO_CHIPS = Object.freeze({ rows: [], hidden: [] });
  * document learns about it once the reader stops.
  */
 const NUDGE_COMMIT_MS = 250;
-
-/** The strip at the top of the board the Arrange bar floats over, in window pixels, where it has not
- * been laid out yet to measure. See `_forcesView`. */
-const FORCES_BAR_CLEAR_PX = 52;
 
 /** How long a repaint waits for its portraits to decode before it goes in anyway. See `decodedMarkup`. */
 const DECODE_WAIT_MS = 250;
@@ -1034,7 +1030,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		// kept on `_drawn` beside the lines, for the group bar to sit by and the drag preview to move.
 		// At the reader's word weight, which their names are set at: see `groupNestPx`.
 		// Each carries the words its name shows and its frame with that name, for `_boundsOf`.
-		const unnamed = localize("RELMAP.groups.unnamed");
+		const unnamed = unnamedGroupName();
 		const outlines = groupShapes(graph, board, { wordScale: scales.word, unnamed });
 		this._drawn.groups = new Map(outlines.map(shape => [shape.id, shape]));
 		const groups = outlines.map(({ id, group, members, outline, words: named }) => {
@@ -3546,7 +3542,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 			groupsWithin: groupsInside(graph.groups ?? {}),
 			groupParts: indexGroupParts(board),
 			// What an unnamed group's chip says, which a group inside another is stood clear of.
-			unnamed: localize("RELMAP.groups.unnamed"),
+			unnamed: unnamedGroupName(),
 		};
 		return this._preview;
 	}
@@ -4342,8 +4338,6 @@ export class RelationshipMapWindow extends RelmapDialog {
 			pull: getPull(),
 			// So two people are never drawn closer than the words on their line need.
 			captionPx: edge => this._captionWidth(edge),
-			// Laid out in what the window shows: the people and lines Arrange moves stay on screen.
-			view: this._forcesView(),
 			// Asked once as the forces start, not every frame.
 			still: prefersReducedMotion(),
 			host: () => hostWindow(this._root),
@@ -4354,6 +4348,9 @@ export class RelationshipMapWindow extends RelmapDialog {
 		this._paintTools();
 		// Undo and Redo stand down while it runs: see `_stepHistory`.
 		this._paintHistory();
+		// Laid out in what the window shows, so the people and lines Arrange moves stay on screen: told
+		// once the Arrange bar is up, so the strip it takes is measured off it (`_forcesView`).
+		this._forces.setView(this._forcesView());
 		this._forces.run();
 	}
 
@@ -4378,8 +4375,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * `(at - offset) / scale`.
 	 *
 	 * ⚠ LESS THE STRIP UNDER THE ARRANGE BAR, which floats over the top of the board: a face settled
-	 * there would sit behind the Pull dial and Keep. Read off the bar where it is laid out; where it is
-	 * not yet (asked as Arrange starts, before the bar is shown), the strip it will take.
+	 * there would sit behind the Pull dial and Keep. Read off the bar, which Arrange shows before it asks.
 	 */
 	_forcesView() {
 		const surface = this._surface;
@@ -4389,7 +4385,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const { x, y } = surface.offset;
 		const bar = this._root?.querySelector?.(".relmap-forcebar");
 		const below = Number(bar?.offsetTop) + Number(bar?.offsetHeight);
-		const top = Math.min(height / 2, below > 0 ? below : FORCES_BAR_CLEAR_PX);
+		const top = Math.min(height / 2, below > 0 ? below : 0);
 		return {
 			left: (0 - x) / scale,
 			top: (top - y) / scale,
@@ -4834,7 +4830,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		if (this._resizePreview?.id === id) return this._resizePreview;
 		const plan = this._plan(this._withLanding(readGraph(this.boardDoc), { pending: true }));
 		const state = this._resizePreview = {
-			...groupResizeState(plan.graph, plan.board, { scales: plan.scales, unnamed: localize("RELMAP.groups.unnamed") }),
+			...groupResizeState(plan.graph, plan.board, { scales: plan.scales, unnamed: unnamedGroupName() }),
 			id, parts: null,
 		};
 		return state;
@@ -5338,7 +5334,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const shapes = drawn
 			? [...drawn.values()]
 			: plan?.graph?.groups && plan?.board
-				? groupShapes(plan.graph, plan.board, { wordScale, unnamed: localize("RELMAP.groups.unnamed") })
+				? groupShapes(plan.graph, plan.board, { wordScale, unnamed: unnamedGroupName() })
 				: [];
 		// AND EVERY LINE AND CAPTION, which a wide fan between two people bows well past both of them.
 		// Off the paint for the reason the outlines are; the tests' plans have none.
