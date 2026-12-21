@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.3
 
 - **New person** has moved into **Add someone**: it is the button at the left of that window's footer, so the row of buttons under the map has more room. When everyone is already on the map, **Add someone** goes straight to making a new person.
 - The words on the **Add someone** window's buttons sit in the middle of their buttons instead of a little high.
