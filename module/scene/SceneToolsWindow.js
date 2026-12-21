@@ -19,11 +19,13 @@
 // table goes to, and this window must not hold on to one.
 
 import { RelmapDialog } from "../utils/relmap-dialog.js";
+import { elementOf } from "../utils/detached-window.js";
+import { openOrFocus } from "../utils/open-or-focus.js";
 import { themedDialogClasses } from "../utils/window-theme.js";
 import { localize } from "../utils/i18n.js";
 import { historyFor } from "../relmap/relmap-history.js";
 import {
-	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightNowWords, weightRuns,
+	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightRuns,
 } from "../relmap/relmap-footer.js";
 
 // A plain literal, so a search for the path finds every place it is used.
@@ -31,6 +33,9 @@ const TEMPLATE = "modules/relationship-map-pwd/templates/dialogs/scene-tools.hbs
 
 /** The window, while one is open. There is only ever one: it is about the Scene that is up. */
 let open = null;
+
+/** The window's id: one Map tools window at a time (`toggleSceneTools`). */
+const SCENE_TOOLS_ID = "relmap-scene-tools";
 
 export class SceneToolsWindow extends RelmapDialog {
 	/**
@@ -46,7 +51,7 @@ export class SceneToolsWindow extends RelmapDialog {
 
 	static get defaultOptions() {
 		return foundry.utils.mergeObject(super.defaultOptions, {
-			id: "relmap-scene-tools",
+			id: SCENE_TOOLS_ID,
 			classes: themedDialogClasses("relmap-scene-tools-app"),
 			template: TEMPLATE,
 			// Room for the three picks on one line in even columns, and Arrange across the window under them.
@@ -126,8 +131,7 @@ export class SceneToolsWindow extends RelmapDialog {
 
 	/** The window's own root element, or null before the first render. */
 	get _root() {
-		const el = this.element;
-		return (el?.[0] ?? el)?.querySelector?.(".relmap-scene-tools") ?? null;
+		return elementOf(this)?.querySelector?.(".relmap-scene-tools") ?? null;
 	}
 
 	activateListeners(html) {
@@ -168,13 +172,9 @@ export class SceneToolsWindow extends RelmapDialog {
 	 * reader's pointer does not wait for the redraw.
 	 */
 	_stepWeight(button) {
-		const stepped = stepWeight(button);
-		if (!stepped) return;
-		const { key, was, next } = stepped;
-		if (next[key] === was[key]) return;
-		this._announce(weightNowWords(key, next[key]));
+		const stepped = stepWeight(button, words => this._announce(words));
 		const root = this._root;
-		if (root) paintWeightDials(root, next);
+		if (stepped && root) paintWeightDials(root, stepped.next);
 	}
 
 	_announce(message) {
@@ -240,10 +240,11 @@ export class SceneToolsWindow extends RelmapDialog {
 export function toggleSceneTools(layer) {
 	if (open?.rendered) { open.close(); return null; }
 	// Still opening from the last press: that one is the window, not a second one beside it.
-	const states = open?.constructor?.RENDER_STATES;
-	if (open && states && open._state === states.RENDERING) return open;
-	open = new SceneToolsWindow({ layer });
-	open.render(true);
+	open = openOrFocus(SCENE_TOOLS_ID, () => {
+		const app = new SceneToolsWindow({ layer });
+		app.render(true);
+		return app;
+	});
 	return open;
 }
 

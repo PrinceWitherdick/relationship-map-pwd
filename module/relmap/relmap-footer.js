@@ -7,7 +7,7 @@ import { setTooltip } from "../utils/set-tooltip.js";
 import { paintDial } from "./relmap-bar-words.js";
 import {
 	RELMAP_WEIGHTS, RELMAP_WEIGHT_BASE, RELMAP_WEIGHT_MAX, RELMAP_WEIGHT_MIN, RELMAP_WEIGHT_SPLIT, RELMAP_WEIGHT_STEP,
-	getWeights, setWeights,
+	getWeights, readWeights, setWeights,
 } from "./relmap-weights.js";
 
 /**
@@ -160,12 +160,20 @@ export function weightRuns(weights = getWeights()) {
 
 /**
  * A press on one dial, from any view: one step lighter or heavier, or (a step of 0, the readout) back
- * to the base. Answers the record before and after, or null for a press that is not on a dial.
+ * to the base. Answers the dial and the record it moved to, or null for a press that is not on a dial or
+ * moved nothing.
  *
  * Writing the setting is all a view has to do to be redrawn: every open window and the Scene follow it
- * (`followWeights`, and the Scene's `LOOK_SETTINGS`).
+ * (`followWeights`, and the Scene's `LOOK_SETTINGS`), the view pressed among them.
+ *
+ * ⚠ SAID (`say`) BEFORE IT IS WRITTEN. Core fires `clientSettingChanged` inside the write, so every
+ * view starts its redraw before the write returns, and a message posted after a repaint can land on
+ * markup that has already been thrown away.
+ *
+ * @param {HTMLElement|null} button
+ * @param {(words: string) => void} [say]  the view's announcer, handed the new weight in words.
  */
-export function stepWeight(button) {
+export function stepWeight(button, say = () => {}) {
 	const key = button?.dataset?.relmapWeight;
 	if (!RELMAP_WEIGHTS.includes(key)) return null;
 	const step = Number(button.dataset.relmapStep) || 0;
@@ -173,7 +181,11 @@ export function stepWeight(button) {
 	// A STEP OF ZERO IS THE READOUT, and the readout is the way back to the base. Written as a step
 	// rather than as a third action because it is the same question about the same one of the three.
 	const want = step === 0 ? RELMAP_WEIGHT_BASE : was[key] + step * RELMAP_WEIGHT_STEP;
-	return { key, was, next: setWeights({ [key]: want }) };
+	const next = readWeights({ ...was, [key]: want });
+	if (next[key] === was[key]) return null;
+	say(weightNowWords(key, next[key]));
+	setWeights(next);
+	return { key, next };
 }
 
 /** One dial's readout and its two arrows, told where the record now stands (`paintDial`). */

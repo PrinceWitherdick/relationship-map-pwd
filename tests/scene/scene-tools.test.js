@@ -176,7 +176,8 @@ describe("the Map tools window", () => {
 		const app = new SceneToolsWindow({ layer: () => layer });
 		const host = document.createElement("div");
 		host.innerHTML = Handlebars.compile(read(TOOLS_TEMPLATE))(app.getData());
-		app.element = [host];
+		// Core's V1 element is a jQuery wrapper, which `elementOf` unwraps.
+		app.element = Object.assign([host], { jquery: "3" });
 		return { app, layer, root: host.querySelector(".relmap-scene-tools") };
 	}
 

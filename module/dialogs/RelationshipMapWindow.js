@@ -47,7 +47,7 @@ import {
 	RELMAP_WEIGHTS, boardRootStyle, getWeights, weightScales,
 } from "../relmap/relmap-weights.js";
 import {
-	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightNowWords, weightRuns,
+	announce, paintHistoryPair, paintWeightDials, stepWeight, watchHistory, weightRuns,
 } from "../relmap/relmap-footer.js";
 import {
 	forgetHistory, historyFor, holdEditsBack, stepBoard, stepDoneWords, writeToBoard,
@@ -5108,39 +5108,36 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * message posted after a repaint can land on markup that has already been thrown away.
 	 */
 	async _stepWeight(button) {
-		// ⚠ THE WRITE CALLS `followWeights` ON THIS WINDOW BEFORE IT RETURNS: core fires
-		// `clientSettingChanged` synchronously inside `settings.set`. This window paints and redraws
-		// itself just below, so it sits that call out rather than redraw the board twice.
-		let stepped;
-		this._steppingWeight = true;
-		try {
-			stepped = stepWeight(button);
-		} finally {
-			this._steppingWeight = false;
-		}
-		if (!stepped) return;
-		const { key, was, next } = stepped;
-		if (next[key] === was[key]) return;
-		this._announce(weightNowWords(key, next[key]));
-		this._paintWeights(next);
-		await this._repaintBoard();
+		const stepped = stepWeight(button, words => this._announce(words));
+		// Redrawn by the write, as every other window is (`followWeights`): asked again here for a write
+		// whose hook has not reached this window, and nothing when it has.
+		if (stepped) await this.followWeights(stepped.next);
 	}
 
 	/**
-	 * The weights changed somewhere else in this browser: another map window, or the Scene's Map tools.
-	 * Painted and redrawn here only where this window is not already drawn at them. The window whose
-	 * own dial made the change is skipped: the hook fires inside its write, and `_stepWeight` paints
-	 * and redraws it once the write returns.
+	 * The weights changed in this browser: a dial in this window or another, or the Scene's Map tools.
+	 * Painted and redrawn here only where this window is not already drawn at them, so a change this
+	 * window is told of twice (its own press, and the hook inside that press's write) is drawn once.
+	 *
+	 * ⚠ A SECOND ASK WHILE THE FIRST IS STILL DRAWING WAITS ON IT rather than returning at once: the
+	 * root already says the new weights before the board does, so a press whose hook began the redraw
+	 * would otherwise be done before its board was, and a caller would read a board still drawn at the
+	 * old ones. Guarded in tests/dialogs/relationship-map-window.test.js ("waits for the hook's redraw").
 	 */
 	async followWeights(weights = getWeights()) {
-		if (this._steppingWeight) return;
 		const root = this._root;
 		if (!root?.style) return;
 		const scales = weightScales(weights);
 		const current = RELMAP_WEIGHTS.every(key => root.style.getPropertyValue(`--relmap-${key}-scale`) === String(scales[key]));
-		if (current) return;
+		if (current) return this._weightRepaint;
 		this._paintWeights(weights);
-		await this._repaintBoard();
+		const repaint = this._repaintBoard();
+		this._weightRepaint = repaint;
+		try {
+			await repaint;
+		} finally {
+			if (this._weightRepaint === repaint) this._weightRepaint = null;
+		}
 	}
 
 	/**
