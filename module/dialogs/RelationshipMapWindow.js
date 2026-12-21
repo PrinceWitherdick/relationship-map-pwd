@@ -2856,7 +2856,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 */
 	async _savePicture() {
 		if (this._pictureCrop) {
-			(this._pictureCrop.bringToFront ?? this._pictureCrop.bringToTop)?.call(this._pictureCrop);
+			this._pictureCrop.bringToFront();
 			return;
 		}
 		if (this._picturing) {

@@ -370,13 +370,20 @@ export function savePictureFile(doc, blob, name) {
  * to draw in.
  *
  * @param {Blob} blob  the PNG `takeBoardPicture` made.
- * @param {{x: number, y: number, width: number, height: number}} crop  in its pixels.
+ * @param {{x: number, y: number, width: number, height: number, image?: HTMLImageElement|null}} crop  in its
+ *   pixels; `image`, the picture already loaded (the crop dialog's), is cut from where it is whole.
  * @param {{width: number, height: number}} picture  its size.
  * @returns {Promise<Blob>}
  * @throws {PictureError}  `too-large` where the browser will not make the canvas.
  */
 export async function cropPictureBlob(blob, crop, picture, doc = globalThis.document) {
 	if (isWholePicture(crop, picture)) return blob;
+	const shown = crop.image;
+	if (shown?.complete && shown.naturalWidth === picture.width && shown.naturalHeight === picture.height) {
+		const out = await pngOf(doc, shown, crop.width, crop.height, crop);
+		if (!out) throw new PictureError("too-large");
+		return out;
+	}
 	const win = doc.defaultView;
 	const address = win.URL.createObjectURL(blob);
 	try {
