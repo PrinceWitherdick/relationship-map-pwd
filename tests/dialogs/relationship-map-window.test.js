@@ -74,7 +74,7 @@ vi.mock("../../module/utils/board-picture.js", async importOriginal => ({
 	savePictureFile: (doc, blob, name) => { pictureSteps.saved.push({ blob, name }); },
 }));
 
-const { RelationshipMapWindow, decodedMarkup, openRelationshipMap } =
+const { RelationshipMapWindow, decodedMarkup, keepPortraits, openRelationshipMap } =
 	await import("../../module/dialogs/RelationshipMapWindow.js");
 const { weightDials, weightRuns } = await import("../../module/relmap/relmap-footer.js");
 const { listVisibleMapPages, readGraph } = await import("../../module/relmap/relmap-doc.js");
@@ -423,6 +423,32 @@ describe("a repaint that arrives at a bad moment", () => {
 		await app._flushPendingSync();
 		await new Promise(r => setTimeout(r, 0));
 		expect(app._pendingSync).toBe(false);
+	});
+
+	// 2026-12-21: `sync` asked before the decode wait and never again, so a press that started inside
+	// the wait was overrun by markup swapped in under it.
+	it("asks again after its portraits decode, and is held if a press began meanwhile", async () => {
+		const { app, board } = windowFor();
+		let pressing = false;
+		app._teardownDrag = Object.assign(() => {}, { pressing: () => pressing });
+		let rendered;
+		app._renderBoard = () => new Promise(resolve => { rendered = resolve; });
+		const repaint = app.sync();
+		await Promise.resolve();
+		pressing = true;
+		rendered("NEW");
+		await repaint;
+		expect(board.innerHTML).toBe("");
+		expect(app._pendingSync).toBe(true);
+	});
+
+	// The reader's own controls are the moment: their repaint is not held by the second ask.
+	it("does not hold a repaint the reader asked for themselves", async () => {
+		const { app, board } = windowFor();
+		app._teardownDrag = Object.assign(() => {}, { pressing: () => true });
+		app._renderBoard = async () => "NEW";
+		await app._repaintBoard();
+		expect(board.innerHTML).toBe("NEW");
 	});
 
 	// ⚠ A FOCUSED CONTROL IS NOT AN OBSTRUCTION HERE, and this used to say the opposite. The
@@ -6807,6 +6833,87 @@ describe("RelationshipMapWindow: a repaint's portraits decoded before it goes in
 
 	it("builds nothing where there is no document to build it in", async () => {
 		expect(await decodedMarkup({}, "<img>")).toBeNull();
+	});
+
+	// 2026-12-21: on the board window's clock alone, a closed pop-out never ended the wait, and a weight
+	// dial press (which awaits the repaint) never finished. The main window's clock ends it too.
+	it("ends the wait on the main window's clock where the board's window has none left", async () => {
+		const never = { decode: () => new Promise(() => {}) };
+		const { board, holder } = documentWith([never]);
+		board.ownerDocument.defaultView.setTimeout = () => { throw new Error("window closed"); };
+		vi.useFakeTimers();
+		try {
+			const ready = decodedMarkup(board, "<img>");
+			await vi.advanceTimersByTimeAsync(250);
+			expect(await ready).toBe(holder);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// And the board window's clock ends it before the main window's, which a minimised main window throttles.
+	it("ends the wait on the board window's own clock, before the main window's comes", async () => {
+		const never = { decode: () => new Promise(() => {}) };
+		const { board, holder, timers } = documentWith([never]);
+		vi.useFakeTimers();
+		try {
+			const ready = decodedMarkup(board, "<img>");
+			await Promise.resolve();
+			expect(timers).toHaveLength(1);
+			timers[0]();
+			expect(await ready).toBe(holder);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	/** An image as far as the swap reads one: its attributes, and where it was put. */
+	class FakeImg {
+		constructor(attrs) { this.attrs = { ...attrs }; this.replacedBy = null; }
+		get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); }
+		getAttribute(name) { return this.attrs[name] ?? null; }
+		hasAttribute(name) { return name in this.attrs; }
+		setAttribute(name, value) { this.attrs[name] = String(value); }
+		removeAttribute(name) { delete this.attrs[name]; }
+		replaceWith(other) { this.replacedBy = other; }
+		decode() { return new Promise(() => {}); }
+	}
+
+	// A repaint that only moves people waits on nothing: every picture in it is on the board already.
+	it("waits only for a picture the board is not showing yet", async () => {
+		const showing = new FakeImg({ src: "a.webp" });
+		const { board, holder } = documentWith([new FakeImg({ src: "a.webp" })]);
+		board.querySelectorAll = () => [showing];
+		expect(await decodedMarkup(board, "<img>")).toBe(holder);
+	});
+
+	// 2026-12-21: one old image can stand in for only one new copy, so a picture shown once and now
+	// wanted twice (two people on the default portrait) has a second copy that must be waited for.
+	it("waits for a second copy of a picture the board shows only once", async () => {
+		const showing = new FakeImg({ src: "a.webp" });
+		const { board, holder, timers } = documentWith([new FakeImg({ src: "a.webp" }), new FakeImg({ src: "a.webp" })]);
+		board.querySelectorAll = () => [showing];
+		let done = false;
+		const ready = decodedMarkup(board, "<img><img>").then(out => { done = true; return out; });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(done).toBe(false);
+		timers.forEach(fn => fn());
+		expect(await ready).toBe(holder);
+	});
+
+	it("puts the image already showing a picture in place of its new copy, wearing the new one's attributes", () => {
+		const old = new FakeImg({ src: "a.webp", class: "relmap-face", "data-gone": "1" });
+		const elsewhere = new FakeImg({ src: "b.webp" });
+		const again = new FakeImg({ src: "a.webp", class: "relmap-face relmap-lit", alt: "Ann" });
+		const fresh = new FakeImg({ src: "c.webp" });
+		const set = vi.spyOn(old, "setAttribute");
+		keepPortraits({ querySelectorAll: () => [old, elsewhere] }, { querySelectorAll: () => [again, fresh] });
+		expect(again.replacedBy).toBe(old);
+		expect(old.attrs).toEqual({ src: "a.webp", class: "relmap-face relmap-lit", alt: "Ann" });
+		// Its address is not written again, which could fetch it again.
+		expect(set.mock.calls.map(([name]) => name)).not.toContain("src");
+		expect(fresh.replacedBy).toBeNull();
 	});
 
 	it("drops a repaint overtaken by a newer one, so an older board is never put back", async () => {

@@ -1620,7 +1620,7 @@ export class RelationshipMapWindow extends RelmapDialog {
 		}
 		if (this._isBusy()) { this._pendingSync = true; return; }
 		this._pendingSync = false;
-		return this._repaintBoard();
+		return this._repaintBoard({ heldWhileBusy: true });
 	}
 
 	/**
@@ -1649,8 +1649,15 @@ export class RelationshipMapWindow extends RelmapDialog {
 	 * be a control that does nothing until they happen to click elsewhere — which is precisely
 	 * what would happen, since the box takes focus on the click and a focused field is one of the
 	 * things `_isBusy` counts.
+	 *
+	 * ⚠ `heldWhileBusy` ASKS AGAIN AFTER THE DECODE WAIT. `sync` checked `_isBusy` before it came here,
+	 * but the wait below can last `DECODE_WAIT_MS`, and a press or nudge that starts inside it would be
+	 * overrun by markup swapped in under it. So a repaint that came from `sync` is held again if the
+	 * reader has started something meanwhile, and the end of that drag or nudge flushes it.
+	 *
+	 * @param {{heldWhileBusy?: boolean}} [opts]
 	 */
-	async _repaintBoard() {
+	async _repaintBoard({ heldWhileBusy = false } = {}) {
 		if (!this._root || !this.rendered) return;
 		const board = this._boardEl();
 		if (!board) return;
@@ -1664,11 +1671,14 @@ export class RelationshipMapWindow extends RelmapDialog {
 		const html = await this._renderBoard(plan);
 		const ready = await decodedMarkup(board, html);
 		if (turn !== this._repaintTurn || board.isConnected === false) return;
+		if (heldWhileBusy && this._isBusy()) { this._pendingSync = true; return; }
 		// ⚠ WHAT HAD THE FOCUS, taken down AFTER the await and just before the markup goes: the focus can
 		// move while the template renders. See `_focusKeyIn`.
 		const focused = this._focusKeyIn(board);
-		if (ready) board.replaceChildren(...ready.childNodes);
-		else board.innerHTML = html;
+		if (ready) {
+			keepPortraits(board, ready);
+			board.replaceChildren(...ready.childNodes);
+		} else board.innerHTML = html;
 		this._refocus(board, focused);
 		// The captions exist now, so the gaps cut for them can stop being guesses.
 		this._fitGapsToPaint();
@@ -5996,22 +6006,79 @@ function captionResized(el) {
  * a white flash across the whole board, most plainly as Arrange came to rest and repainted. Built here
  * first, the images load and decode while the old board is still showing, and go in whole.
  *
+ * ONLY A PICTURE NEW TO THE BOARD IS WAITED FOR. One already on it goes in as the image already showing
+ * it (`keepPortraits`), decoded and drawn, so a repaint that only moves people (Arrange, a drag, a
+ * write from across the table) waits on nothing.
+ *
  * Waited on for `DECODE_WAIT_MS` at most: one portrait slow to arrive, or never arriving, holds the
- * repaint no longer than that, and paints as it loads like before. Exported for the tests.
+ * repaint no longer than that, and paints as it loads like before.
+ *
+ * ⚠ ON TWO CLOCKS, whichever comes first: the main window's and the board's own. The main window's
+ * alone is throttled while it is minimised, which held a popped-out map's repaints far past the limit;
+ * the board window's alone never comes once that window has closed, and `followWeights` awaits the
+ * repaint, so a dial press would never finish. Exported for the tests.
  */
 export async function decodedMarkup(board, html) {
 	const doc = board?.ownerDocument;
 	const holder = doc?.createElement?.("div");
 	if (!holder?.querySelectorAll) return null;
 	holder.innerHTML = html;
-	const images = [...holder.querySelectorAll("img")].filter(img => typeof img.decode === "function");
+	// ⚠ COUNTED, NOT A SET: `keepPortraits` hands each old image to ONE new one, so a picture shown once
+	// and now wanted twice (two people on the default portrait) has a second copy that goes in new.
+	const showing = new Map();
+	for (const old of board.querySelectorAll?.("img") ?? []) {
+		const src = old.getAttribute("src");
+		if (src) showing.set(src, (showing.get(src) ?? 0) + 1);
+	}
+	const images = [...holder.querySelectorAll("img")].filter(img => {
+		const src = img.getAttribute?.("src");
+		const left = showing.get(src) ?? 0;
+		if (left > 0) { showing.set(src, left - 1); return false; }
+		return typeof img.decode === "function";
+	});
 	if (!images.length) return holder;
-	const view = doc.defaultView ?? globalThis;
+	const timers = [];
+	const limit = clock => new Promise(resolve => {
+		try { timers.push([clock, clock.setTimeout(resolve, DECODE_WAIT_MS)]); }
+		catch { /* A window gone has no clock: the other one ends the wait. */ }
+	});
+	const clocks = new Set([globalThis, doc.defaultView ?? globalThis]);
 	await Promise.race([
 		Promise.all(images.map(img => img.decode().catch(() => null))),
-		new Promise(resolve => view.setTimeout(resolve, DECODE_WAIT_MS)),
+		...[...clocks].map(limit),
 	]);
+	for (const [clock, timer] of timers) {
+		try { clock.clearTimeout?.(timer); } catch { /* gone with its window */ }
+	}
 	return holder;
+}
+
+/**
+ * Every portrait in `holder` (from `decodedMarkup`) whose picture the board is showing now, swapped
+ * for the image already showing it, wearing the new one's attributes: it is decoded and drawn already,
+ * so it shows at once where a new image of the same picture showed its pale ground for a frame or two.
+ *
+ * ⚠ ONLY ONCE THE REPAINT IS SURE TO GO IN: an image taken into `holder` leaves the board, and a
+ * repaint overtaken by a newer one would leave those faces gone from the board it does not replace.
+ * Exported for the tests.
+ */
+export function keepPortraits(board, holder) {
+	const showing = new Map();
+	for (const old of board?.querySelectorAll?.("img") ?? []) {
+		const src = old.getAttribute("src");
+		if (!src) continue;
+		if (!showing.has(src)) showing.set(src, []);
+		showing.get(src).push(old);
+	}
+	if (!showing.size) return;
+	for (const img of holder?.querySelectorAll?.("img") ?? []) {
+		const old = showing.get(img.getAttribute("src"))?.shift();
+		if (!old) continue;
+		for (const { name } of [...old.attributes]) if (!img.hasAttribute(name)) old.removeAttribute(name);
+		// The same `src` is not written again: an image told its address again may fetch it again.
+		for (const { name, value } of [...img.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+		img.replaceWith(old);
+	}
 }
 
 function captionMeasurer(parts) {
