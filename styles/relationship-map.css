@@ -1784,6 +1784,12 @@ THE WINDOW'S FIRST ROW, and it reads as its own stratum rather than as chrome: w
 	font-size: var(--relmap-say-px, 16px);
 }
 
+/* THE LIT CAPTIONS OVER EVERY OTHER WORD ON THE BOARD. Last in the markup is not enough on its own:
+   a group's name is raised (`z-index: 1`, `.relmap-group-name`), and it covered the very words the
+   reader rested on a face to read. 2, and later in the markup than the people, so over a selected
+   face (2) too; under the grips (3), a face being aimed at (3) or carried (4), and the bars (5). */
+.relmap-labels-lit { z-index: 2; }
+
 /* The copies `_lightPerson` puts down: nothing at rest, one person's captions while the pointer is
    on them. NOT given a texture of its own — it is rebuilt from scratch every time the lit person
    changes, so there would be nothing for one to preserve. */

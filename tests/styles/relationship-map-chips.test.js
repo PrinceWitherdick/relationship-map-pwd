@@ -120,6 +120,15 @@ describe("the names and labels the chips hang under", () => {
 		expect(layers).toBeTruthy();
 		expect(layers.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/z-index/);
 	});
+
+	// A group's name is raised (1); the lit copies have to clear it, and a selected face (2) after them.
+	it("lifts the lit captions over the group names and the people", () => {
+		const name = Number(declared(rule(".relmap-group-name"), "z-index"));
+		const selected = Number(declared(rule(".relmap-node.is-selected"), "z-index"));
+		const lit = Number(declared(rule(".relmap-labels-lit"), "z-index"));
+		expect(lit).toBeGreaterThan(name);
+		expect(lit).toBeGreaterThanOrEqual(selected);
+	});
 });
 
 describe("the person bar's chips", () => {
