@@ -4,6 +4,7 @@
 
 import { format, localize } from "../utils/i18n.js";
 import { setTooltip } from "../utils/set-tooltip.js";
+import { escHtml } from "../utils/strings.js";
 import { paintDial } from "./relmap-bar-words.js";
 import {
 	RELMAP_WEIGHTS, RELMAP_WEIGHT_BASE, RELMAP_WEIGHT_MAX, RELMAP_WEIGHT_MIN, RELMAP_WEIGHT_SPLIT, RELMAP_WEIGHT_STEP,
@@ -51,10 +52,16 @@ function paintHistoryButton(button, { can, what, way, said: why = "", tip = true
 	const said = why || (can
 		? format(`RELMAP.history.${way}Hint`, { what })
 		: localize(`RELMAP.history.${way}Nothing`));
-	// AS TEXT: `what` is the reader's own change, and it carries names anybody at the table can type
-	// ("taking Ordga off"). Core draws a plain `data-tooltip` as HTML.
-	setTooltip(button, tip ? said : "", { text: true });
-	button.setAttribute("aria-label", said);
+	// A PRESS THAT WOULD TAKE BACK says, in a paragraph of its own, that it takes back only the reader's
+	// own changes -- the same way the weight dials set off theirs (`RELMAP.weightYours`).
+	const yours = can && !why && way === "back" ? localize("RELMAP.history.backYours") : "";
+	// ESCAPED WHEN IT IS HTML, AND TEXT OTHERWISE: `what` is the reader's own change, and it carries
+	// names anybody at the table can type ("taking Ordga off"). Core draws a plain `data-tooltip` as
+	// HTML, and `data-tooltip-text` as text, where a line break cannot show.
+	if (!tip) setTooltip(button, "");
+	else if (yours) setTooltip(button, `${escHtml(said)}<br><br>${escHtml(yours)}`);
+	else setTooltip(button, said, { text: true });
+	button.setAttribute("aria-label", yours ? `${said} ${yours}` : said);
 }
 
 /**
@@ -134,7 +141,10 @@ export function weightDials(weights = getWeights()) {
 			// ⚠ ONE HINT PER DIAL AND A NAME PER BUTTON. Three tooltips each explaining that this is the
 			// reader's own and touches nobody else's board would be the same paragraph three times over on
 			// one line of a footer; what each dial needs to say for itself is which of the three it is.
-			hint: localize(`RELMAP.weights.${key}.hint`),
+			// The shared "yours alone" paragraph is one string (`RELMAP.weightYours`), set on a line of
+			// its own after a blank one. AS HTML: core draws a plain `data-tooltip` as HTML, and both
+			// strings are the module's own words, never anything a reader typed.
+			hint: `${localize(`RELMAP.weights.${key}.hint`)}<br><br>${localize("RELMAP.weightYours")}`,
 			up: format("RELMAP.weightUp", { name }),
 			down: format("RELMAP.weightDown", { name }),
 			// THE READOUT IS THE WAY BACK, and it says so rather than being a number that mysteriously
