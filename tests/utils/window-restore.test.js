@@ -52,9 +52,11 @@ const load = () => import("../../module/utils/window-restore.js");
 /** A map window as the restorer sees it: a document, a live position, and the board it is on. */
 function mapWindow({
 	uuid = "JournalEntry.map1", pack = null, pageId = "page1", minimized = false, popOut = true,
-	position = { left: 10, top: 20, width: 900, height: 700, zIndex: 101 },
+	position = { left: 10, top: 20, width: 900, height: 700, zIndex: 101 }, view = null,
 } = {}) {
-	return { document: { uuid, pack }, position, restorePageId: pageId, _minimized: minimized, popOut };
+	return {
+		document: { uuid, pack }, position, restorePageId: pageId, restoreView: view, _minimized: minimized, popOut,
+	};
 }
 
 describe("following the open map windows", () => {
@@ -87,6 +89,27 @@ describe("following the open map windows", () => {
 		fire("renderRelationshipMapWindow", mapWindow({ minimized: true }));
 		vi.advanceTimersByTime(500);
 		expect(store.openWindowsState.w1["JournalEntry.map1"].minimized).toBe(true);
+	});
+
+	// Read at save time, like the geometry: a zoom or a pan never re-renders the window.
+	it("saves where the board was zoomed and panned to, trimmed", async () => {
+		const { installWindowRestore } = await load();
+		installWindowRestore(() => null);
+		const app = mapWindow();
+		fire("renderRelationshipMapWindow", app);
+		app.restoreView = { scale: 1.234567, left: 812.3456, top: -40.04 };
+		vi.advanceTimersByTime(500);
+		expect(store.openWindowsState.w1["JournalEntry.map1"].view).toEqual({ scale: 1.2346, left: 812.3, top: -40 });
+	});
+
+	it("saves no view for a board still fitted, or one with a part that is not a number", async () => {
+		const { installWindowRestore } = await load();
+		installWindowRestore(() => null);
+		fire("renderRelationshipMapWindow", mapWindow());
+		fire("renderRelationshipMapWindow", mapWindow({ uuid: "JournalEntry.map2", view: { scale: 0, left: 1, top: 1 } }));
+		fire("renderRelationshipMapWindow", mapWindow({ uuid: "JournalEntry.map3", view: { scale: 1, left: NaN, top: 1 } }));
+		vi.advanceTimersByTime(500);
+		for (const snap of Object.values(store.openWindowsState.w1)) expect(snap).not.toHaveProperty("view");
 	});
 
 	// One window halfway through closing must not cost every other open map its place.
@@ -161,6 +184,23 @@ describe("reopening them", () => {
 		await restoreOpenWindows(open);
 		await vi.runAllTimersAsync();
 		expect(open).toHaveBeenCalledWith(map, { left: 10, top: 20, width: 900, height: 700, pageId: "page7" });
+	});
+
+	it("reopens a board zoomed and panned to where it was, and drops a view that is not one", async () => {
+		store.openWindowsState = {
+			w1: {
+				"JournalEntry.map1": { left: 10, top: 20, pageId: "page7", view: { scale: 2.5, left: 300, top: 120 } },
+				"JournalEntry.map2": { left: 10, top: 20, view: { scale: "big", left: 0, top: 0 } },
+			},
+		};
+		globalThis.fromUuid = vi.fn(async uuid => entry(uuid));
+		const open = vi.fn(() => ({}));
+		const { restoreOpenWindows } = await load();
+		await restoreOpenWindows(open);
+		await vi.runAllTimersAsync();
+		const asked = Object.fromEntries(open.mock.calls.map(([doc, opts]) => [doc.uuid, opts]));
+		expect(asked["JournalEntry.map1"].view).toEqual({ scale: 2.5, left: 300, top: 120 });
+		expect(asked["JournalEntry.map2"]).not.toHaveProperty("view");
 	});
 
 	it("minimizes a window that was left minimized, once it is open", async () => {

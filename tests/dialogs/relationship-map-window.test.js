@@ -3160,6 +3160,41 @@ describe("the pages of one map", () => {
 		const { app } = windowFor(null, { entry: TWO_BOARDS(), pageId: "p2" });
 		expect(app.restorePageId).toBe("p2");
 	});
+
+	// And how far into that board the reader had zoomed, and where to: put back once, after the
+	// first render has sized the window, and only on the board it was saved on.
+	describe("the board's zoom and pan across a reload", () => {
+		const VIEW = { scale: 2, left: 300, top: 120 };
+		const surface = () => ({ place: vi.fn(() => true), placement: null });
+
+		it("puts the board back where it was, once", () => {
+			const { app } = windowFor(null, { entry: TWO_BOARDS(), pageId: "p2" });
+			app._surface = surface();
+			app._viewOnRender = { ...VIEW, pageId: "p2" };
+			app._placeOnRender();
+			app._placeOnRender();
+			expect(app._surface.place).toHaveBeenCalledTimes(1);
+			expect(app._surface.place).toHaveBeenCalledWith(expect.objectContaining(VIEW));
+		});
+
+		// The board it was saved on deleted or hidden since: a view of that sheet is a view of nothing here.
+		it("opens fitted on a board other than the one the view was saved on", () => {
+			const { app } = windowFor(null, { entry: TWO_BOARDS(), pageId: "p1" });
+			app._surface = surface();
+			app._viewOnRender = { ...VIEW, pageId: "p2" };
+			app._placeOnRender();
+			expect(app._surface.place).not.toHaveBeenCalled();
+		});
+
+		it("tells window-restore where the board is, or the view it is still waiting to put back", () => {
+			const { app } = windowFor(null, { entry: TWO_BOARDS(), pageId: "p2" });
+			app._surface = null;
+			app._viewOnRender = { ...VIEW, pageId: "p2" };
+			expect(app.restoreView).toEqual(VIEW);
+			app._surface = { placement: { scale: 1.5, left: 0, top: 0 } };
+			expect(app.restoreView).toEqual({ scale: 1.5, left: 0, top: 0 });
+		});
+	});
 });
 
 describe("keeping up with pages being changed elsewhere", () => {

@@ -2,8 +2,8 @@
 //
 // Foundry does not restore open windows across a refresh, and a table leaves its map open for the
 // whole session. So this keeps a live registry of the open map windows, persists a snapshot of each
-// (its geometry, whether it was minimized, where it sat in the stack, and which board was up) to a
-// per-client setting, and opens each one again on ready.
+// (its geometry, whether it was minimized, where it sat in the stack, which board was up, and where
+// that board was zoomed and panned to) to a per-client setting, and opens each one again on ready.
 //
 // PER CLIENT ON PURPOSE: window layout is personal, not shared world state. The "Reopen maps after a
 // reload" client setting turns it off.
@@ -59,7 +59,26 @@ export function snapshotWindow(app) {
 	// Which board of the map was up is as much a part of "where this window was" as its corner of the
 	// screen: a table leaves one board open all session, and the window is open ON something.
 	if (typeof app?.restorePageId === "string") out.pageId = app.restorePageId;
+	// AND HOW FAR INTO THAT BOARD THE READER HAD ZOOMED, AND WHERE TO. A table that has spent the
+	// evening zoomed into one corner of the web is not done with it on a reload. Absent while the board
+	// is fitted, which is how it opens anyway.
+	const view = savedView(app?.restoreView);
+	if (view) out.view = view;
 	return out;
+}
+
+/**
+ * A board's view as it is saved: the scale and the board point at the window's corner (see
+ * `ZoomPanSurface#placement`), trimmed so a record written on every reload stays small. Null for
+ * anything with a part that is not a number.
+ */
+function savedView(view) {
+	const scale = Number(view?.scale);
+	const left = Number(view?.left);
+	const top = Number(view?.top);
+	if (!(scale > 0) || !Number.isFinite(left) || !Number.isFinite(top)) return null;
+	const trim = (n, places) => Math.round(n * 10 ** places) / 10 ** places;
+	return { scale: trim(scale, 4), left: trim(left, 1), top: trim(top, 1) };
 }
 
 // Each window is read on its own: one that throws (a window halfway through closing) is left out of
@@ -183,6 +202,7 @@ export async function restoreOpenWindows(open) {
 				const app = open(doc, {
 					left: pos.left, top: pos.top, width: pos.width, height: pos.height,
 					...(saved.pageId ? { pageId: saved.pageId } : {}),
+					...(savedView(saved.view) ? { view: savedView(saved.view) } : {}),
 				});
 				if (saved.minimized) app?.openMinimized?.();
 			} catch (err) {
