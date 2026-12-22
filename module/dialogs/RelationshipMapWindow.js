@@ -2741,7 +2741,8 @@ export class RelationshipMapWindow extends RelmapDialog {
 		buttons.unshift({
 			label: localize("RELMAP.maps.switch"),
 			class: "relmap-map-switch",
-			icon: "fas fa-diagram-project",
+			// The Relationship Map macro's picture, painted by the stylesheet (`.relmap-map-icon`).
+			icon: "relmap-map-icon",
 			onclick: () => this._switchMap(),
 		});
 		// IN FRONT OF CLOSE, in this order, as one run:

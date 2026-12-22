@@ -100,6 +100,8 @@ The tests run under [Vitest](https://vitest.dev) against the real templates and 
 
 Built by PrinceWitherdick. The relationship map was first built for the [Stonetop system for Foundry VTT](https://github.com/PrinceWitherdick/stonetop-pwd) and has been rebuilt here as a module of its own. Created in collaboration with AI to facilitate quick development.
 
+The map's picture on the Scene controls, the Journal sidebar button and the map window (`styles/icons/relationship-map.svg`) is "checkbox-tree" by [Lorc](https://lorcblog.blogspot.com), from [game-icons.net](https://game-icons.net), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The original's black background square is removed and its box cropped to the drawing; the drawing itself is unchanged.
+
 ## License
 
-The code is released under the [MIT License](LICENSE).
+The code is released under the [MIT License](LICENSE). The map's picture keeps its own licence, CC BY 3.0 (see Credits).

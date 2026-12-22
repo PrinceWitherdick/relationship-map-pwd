@@ -124,7 +124,8 @@ export async function chooseRelationshipMap({ current = null } = {}) {
 		return {
 			id: entry.id,
 			label: entry.name,
-			icon: "fa-diagram-project",
+			// The Relationship Map macro's picture, painted by the stylesheet (`.relmap-map-icon`).
+			icon: "relmap-map-icon",
 			hint: format("RELMAP.maps.boardCount", { count: kind === "legacy" ? 1 : pages.length }),
 		};
 	});
@@ -139,7 +140,7 @@ export async function chooseRelationshipMap({ current = null } = {}) {
 	if (!rows.length) return null;
 	const pick = await pickContentOption({
 		title: localize("RELMAP.maps.chooseTitle"),
-		icon: "fa-solid fa-diagram-project",
+		icon: "relmap-map-icon",
 		options: rows,
 		buttonLabel: localize("RELMAP.maps.chooseGo"),
 		selected: current,

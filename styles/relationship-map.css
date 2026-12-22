@@ -5233,6 +5233,45 @@ textarea.relmap-tiebar-words:disabled,
 	margin-inline-start: auto;
 }
 
+/* THE MAP'S OWN PICTURE, the Relationship Map macro's (as the hotbar shows it), worn by the map's
+   button on the Scene controls and by the Journal sidebar's "Relationship Maps" button in place of a
+   Font Awesome glyph. Painted in the button's own colour (`currentColor`), so it changes on hover and
+   when pressed as core's icons do. On the element the class is on: the Scene control's button itself
+   (core writes `icon` onto it as classes), the sidebar button's empty `<i>`. `flex: none`: core pads
+   every button 0.5rem a side, which leaves 14px inside a 32px one, and a box allowed to shrink was
+   squeezed to that whatever width it was given; kept whole, a box wider than that reaches evenly into
+   the padding on both sides, the buttons being flex boxes centred both ways. Beside words, as tall as
+   their font is (1.5em wide). */
+.relmap-map-icon::before {
+	content: "";
+	display: block;
+	flex: none;
+	width: 1.5em;
+	aspect-ratio: 3 / 2;
+	background-color: currentColor;
+	mask: url("icons/relationship-map.svg") center / contain no-repeat;
+}
+/* On the Scene controls, as wide as the button allows with 2px clear of its border on each side (26px
+   in core's 32px button): the picture is wide and thin-lined, and at a glyph's 1.25em it looked half
+   the size of its neighbours. */
+#scene-controls .relmap-map-icon::before {
+	width: calc(var(--control-size) - 2 * 1px - 2 * 2px);
+}
+/* A WINDOW'S TITLE-BAR GLYPH (the map picker's): core gives it `fa-fw`, a glyph's fixed 1.25em, too
+   narrow for the picture, which would hang out of it over the title. As wide as the picture instead. */
+.window-icon.relmap-map-icon {
+	width: auto;
+}
+/* IN A LINE OF WORDS, as a V1 title-bar button draws its glyph and label (the map window's Switch map):
+   not a flex row, so an inline box, and none of the centring a flex box gives. Its middle put on the
+   middle of the label's capitals: an empty inline-block stands on its bottom edge, so raised by half
+   the capitals' height less half its own (1em). The capitals of the label's own font (`cap`), never its
+   line box, which in most faces centres a little off them. */
+.header-button > .relmap-map-icon {
+	display: inline-block;
+	vertical-align: calc(0.5cap - 0.5em);
+}
+
 /* THE MAP'S TOOL HINTS READ FROM THE LEFT. Core sets the text of a tooltip opening to the RIGHT of
    its button flush right (`TooltipManager#_setAnchor`, class `text-right`), which is fine for one word.
    The map's hints are sentences that wrap, and wrapped flush right their lines start ragged. Only
