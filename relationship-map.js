@@ -22,6 +22,8 @@ import { deathEffectActor } from "./module/relmap/relmap-dead.js";
 import { setChipTextMeasure } from "./module/utils/relmap-geometry.js";
 import { canvasChipMeasure } from "./module/utils/relmap-chip-measure.js";
 import { RELMAP_LAYER, createRelmapCanvasLayer, installSceneBoardHooks } from "./module/scene/RelmapCanvasLayer.js";
+import { installSceneViewRestore } from "./module/scene/scene-view.js";
+import { clearArea } from "./module/scene/scene-bars.js";
 import { RELMAP_WEIGHT_SETTING } from "./module/relmap/relmap-weights.js";
 
 /** The templates the window renders, fetched once at init rather than on the first open. */
@@ -104,6 +106,12 @@ Hooks.once("init", () => {
 	// beside the tokens; the drawing itself goes under the tokens, in the primary group.
 	CONFIG.Canvas.layers[RELMAP_LAYER] = { layerClass: createRelmapCanvasLayer(), group: "interface" };
 	installSceneBoardHooks();
+	// And a board's Scene put back where this reader had it zoomed and panned, after a reload; with
+	// nothing saved, opened with the board centred in the room the interface leaves.
+	installSceneViewRestore({
+		drawn: () => globalThis.canvas?.[RELMAP_LAYER]?.drawnBox?.() ?? null,
+		room: () => clearArea(),
+	});
 	// REDO ON THE SCENE. Core sends Ctrl+Z to the active layer and binds nothing for redo, and it matches
 	// modifiers exactly, so Ctrl+Shift+Z reaches only this. The window keeps its own pair of keys.
 	game.keybindings.register(MODULE_ID, "sceneRedo", {

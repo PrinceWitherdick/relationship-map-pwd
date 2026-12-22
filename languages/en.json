@@ -509,7 +509,7 @@
       },
       "restoreWindows": {
         "name": "Reopen relationship maps after a reload",
-        "hint": "When you reload, any relationship map you had open comes back where you left it, on the map you were looking at. Only on your screen."
+        "hint": "When you reload, any relationship map you had open comes back where you left it, on the map you were looking at and zoomed in as far as you had it, and a map's Scene comes back zoomed and panned where you left it. Only on your screen."
       }
     }
   }

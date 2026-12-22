@@ -71,7 +71,7 @@ Collections are ordinary journal entries owned by everyone at the table, which i
 ### Settings
 
 - **High-contrast relationship maps** (per user): stronger line colours, a dash pattern per colour, heavier rims.
-- **Reopen relationship maps after a reload** (per user): on by default.
+- **Reopen relationship maps after a reload** (per user): on by default. Also puts a map's Scene back where you had it zoomed and panned.
 
 ### For macros and other modules
 

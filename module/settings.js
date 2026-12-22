@@ -80,6 +80,16 @@ export function registerSettings({ onHighContrast = null } = {}) {
 		type: Object,
 		default: {},
 	});
+
+	// Internal: where each board's Scene was zoomed and panned to, for the first draw after a reload,
+	// nested by world id as the windows are. Shape: { "<worldId>": { "<scene id>": {x, y, scale, at} } }.
+	// See scene/scene-view.js.
+	game.settings.register(MODULE_ID, "sceneViews", {
+		scope: "client",
+		config: false,
+		type: Object,
+		default: {},
+	});
 }
 
 /** A setting's value. Throws on a key this world never registered, as core does. */
